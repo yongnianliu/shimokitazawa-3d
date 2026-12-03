@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {
   FACADE_STYLES,
   createContactShadowTexture,
-  generateAnimeLeafClusterTexture,
+  generateAnimeLeafTextures,
   generateAsphaltPBR,
   generateAwningMaterials,
   generateFacadePBR,
@@ -485,14 +485,13 @@ function createWetSurfaceMaterial(baseHex, pbrTex, roadUniforms, opts) {
   return mat;
 }
 
-/* ---------- Anime Backlit Leaf Canopy Material (Subsurface Golden Glow + GPU Wind Sway!) ---------- */
-function createAnimeFoliageMaterial(envUniforms) {
-  const leafTex = generateAnimeLeafClusterTexture();
+/* ---------- Anime Backlit Leaf Canopy Material (Supports per-instance color + GPU Wind Sway!) ---------- */
+function createAnimeFoliageMaterial(leafTex, envUniforms, keySuffix) {
   const mat = new THREE.MeshStandardMaterial({
     map: leafTex,
-    alphaTest: 0.42,
+    alphaTest: 0.40,
     side: THREE.DoubleSide,
-    roughness: 0.78,
+    roughness: 0.80,
     metalness: 0.0,
   });
 
@@ -508,9 +507,9 @@ function createAnimeFoliageMaterial(envUniforms) {
          #ifdef USE_INSTANCING
            wpInst = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
          #endif
-         float sway = sin(uTime * 1.9 + wpInst.x * 0.55 + wpInst.z * 0.45) * 0.09;
-         transformed.x += sway * (uv.y - 0.2);
-         transformed.z += cos(uTime * 1.5 + wpInst.z * 0.6) * 0.06 * (uv.y - 0.2);`
+         float sway = sin(uTime * 1.85 + wpInst.x * 0.55 + wpInst.z * 0.45) * 0.095;
+         transformed.x += sway * (uv.y - 0.15);
+         transformed.z += cos(uTime * 1.45 + wpInst.z * 0.6) * 0.065 * (uv.y - 0.15);`
       ).replace(
         '#include <worldpos_vertex>',
         `#include <worldpos_vertex>
@@ -523,15 +522,14 @@ function createAnimeFoliageMaterial(envUniforms) {
        varying vec3 vLeafWorld;\n` +
       shader.fragmentShader.replace(
         '#include <dithering_fragment>',
-        `// Makoto Shinkai translucent sunset backlight through tree leaves!
+        `// Subtle translucent sunset backlight ONLY when facing sun — keeps shaded greens rich & varied!
          vec3 vToCam = normalize(cameraPosition - vLeafWorld);
-         float backLit = pow(max(dot(-vToCam, normalize(uSunDirW)), 0.0), 2.4);
-         float crownLift = smoothstep(1.8, 4.4, vLeafWorld.y);
-         gl_FragColor.rgb += uSunColW * vec3(0.55, 0.75, 0.25) * (backLit * 0.75 + crownLift * 0.14);
+         float backLit = pow(max(dot(-vToCam, normalize(uSunDirW)), 0.0), 3.0);
+         gl_FragColor.rgb += gl_FragColor.rgb * uSunColW * (backLit * 0.95);
          #include <dithering_fragment>`
       );
   };
-  mat.customProgramCacheKey = () => 'shimokita-foliage-v4';
+  mat.customProgramCacheKey = () => `shimokita-foliage-v5-${keySuffix}`;
   return mat;
 }
 
@@ -676,10 +674,11 @@ export function createMaterialLibrary(mood, planarTarget, planarMatrix) {
   });
   litMaterials.push(lanternRedMat, lanternWarmMat);
 
-  // Backlit Anime Leaf Canopy Material (replaces round blobs!) + shrub material
-  const foliageCardMat = createAnimeFoliageMaterial(roadUniforms);
-  const shrubMat = new THREE.MeshStandardMaterial({ color: 0x567d43, roughness: 0.82 });
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x573d33, roughness: 0.92 });
+  // Dual Backlit Anime Leaf Canopy Materials (Broadleaf + Airy Fineleaf, tinted per-instance!)
+  const leafTexes = generateAnimeLeafTextures();
+  const foliageBroadMat = createAnimeFoliageMaterial(leafTexes.broadleaf, roadUniforms, 'broad');
+  const foliageFineMat = createAnimeFoliageMaterial(leafTexes.fineleaf, roadUniforms, 'fine');
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92 });
 
   // Striped weathered canvas awnings + swaying fabric Noren curtains!
   const awningMats = generateAwningMaterials();
@@ -730,8 +729,8 @@ export function createMaterialLibrary(mood, planarTarget, planarMatrix) {
     lampBulbMat,
     lanternRedMat,
     lanternWarmMat,
-    foliageCardMat,
-    shrubMat,
+    foliageBroadMat,
+    foliageFineMat,
     trunkMat,
     awningMats,
     norenMats,

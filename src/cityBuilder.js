@@ -187,24 +187,47 @@ function buildRoadRibbon(points, width, y, mat) {
   return group;
 }
 
-/* ---------- InstancedMesh Batch Helper ---------- */
-function createInstancedBatch(geo, mat, matrices, castShadow = true, receiveShadow = false) {
+/* ---------- InstancedMesh Batch Helper (with optional per-instance RGB tinting) ---------- */
+function createInstancedBatch(geo, mat, matrices, castShadow = true, receiveShadow = false, colors = null) {
   if (!matrices.length) return null;
   const inst = new THREE.InstancedMesh(geo, mat, matrices.length);
   inst.castShadow = castShadow;
   inst.receiveShadow = receiveShadow;
-  for (let i = 0; i < matrices.length; i++) inst.setMatrixAt(i, matrices[i]);
+  for (let i = 0; i < matrices.length; i++) {
+    inst.setMatrixAt(i, matrices[i]);
+    if (colors && colors[i]) inst.setColorAt(i, colors[i]);
+  }
   inst.instanceMatrix.needsUpdate = true;
+  if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
   return inst;
 }
 
 const _dummy = new THREE.Object3D();
+const _up = new THREE.Vector3(0, 1, 0);
+const _dirV = new THREE.Vector3();
+const _quat = new THREE.Quaternion();
+
 function pushMat(arr, x, y, z, ry = 0, sx = 1, sy = 1, sz = 1, rx = 0, rz = 0) {
   _dummy.position.set(x, y, z);
   _dummy.rotation.set(rx, ry, rz);
   _dummy.scale.set(sx, sy, sz);
   _dummy.updateMatrix();
   arr.push(_dummy.matrix.clone());
+}
+
+// Helper to orient a unit-height Y-up limb cylinder cleanly from point A to point B!
+function pushLimb(arr, colArr, color, ax, ay, az, bx, by, bz, radius) {
+  const dx = bx - ax, dy = by - ay, dz = bz - az;
+  const len = Math.hypot(dx, dy, dz);
+  if (len < 0.05) return;
+  _dirV.set(dx / len, dy / len, dz / len);
+  _quat.setFromUnitVectors(_up, _dirV);
+  _dummy.position.set((ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5);
+  _dummy.quaternion.copy(_quat);
+  _dummy.scale.set(radius, len, radius);
+  _dummy.updateMatrix();
+  arr.push(_dummy.matrix.clone());
+  if (colArr) colArr.push(color);
 }
 
 /* ---------- Stylized Anime Pedestrian Builder ---------- */
@@ -346,12 +369,14 @@ export function buildCityScene(data, libs, mood) {
   const matACUnits = [];
   const matTanks = [];
   const matTrunks = [];
-  const matBranches = [];
-  const matLeafCards = [];
+  const colTrunks = [];
+  const matBroadLeaves = [];
+  const colBroadLeaves = [];
+  const matFineLeaves = [];
+  const colFineLeaves = [];
   const matContactShadows = [];
   const matCurbs = [];
   const matPots = [];
-  const matShrubs = [];
   const matMenuBoards = [];
   const matLanternRed = [];
   const matLanternWarm = [];
@@ -903,13 +928,28 @@ export function buildCityScene(data, libs, mood) {
           pushMat(matContactShadows, kx, 0.052, kz, 0, 0.85, 1, 0.85);
         }
 
-        // 3. Potted Street Planter (鉢植え)
-        if (rng() < 0.46) {
+        // 3. Organic Varied Potted Street Planter (鉢植え — varied pot size + 2~4 airy leaf tufts!)
+        if (rng() < 0.48) {
           const px = eax + (ebx - eax) * 0.32 + nx * 0.48;
           const pz = eaz + (ebz - eaz) * 0.32 + nz * 0.48;
-          pushMat(matPots, px, 0.24, pz);
-          pushMat(matShrubs, px, 0.62, pz, rng() * 3, 1.0, 0.95, 1.0);
-          pushMat(matContactShadows, px, 0.052, pz, 0, 0.8, 1, 0.8);
+          const potScaleW = 0.8 + rng() * 0.5;
+          const potScaleH = 0.75 + rng() * 0.65;
+          pushMat(matPots, px, 0.23 * potScaleH, pz, 0, potScaleW, potScaleH, potScaleW);
+          pushMat(matContactShadows, px, 0.052, pz, 0, 0.85 * potScaleW, 1, 0.85 * potScaleW);
+
+          const isFine = rng() < 0.45;
+          const lArr = isFine ? matFineLeaves : matBroadLeaves;
+          const cArr = isFine ? colFineLeaves : colBroadLeaves;
+          const tuftCount = 2 + Math.floor(rng() * 3);
+          const baseHue = rng() < 0.25 ? 0.14 + rng() * 0.08 : 0.26 + rng() * 0.13; // mostly emerald/olive, occasional warm autumn bush
+          for (let ti = 0; ti < tuftCount; ti++) {
+            const ta = rng() * Math.PI * 2;
+            const tr = rng() * 0.16;
+            const ts = (0.34 + rng() * 0.24) * potScaleW;
+            const ty = 0.44 * potScaleH + 0.18 + ti * 0.11;
+            pushMat(lArr, px + Math.cos(ta) * tr, ty, pz + Math.sin(ta) * tr, rng() * Math.PI * 2, ts, ts * (0.9 + rng() * 0.35), ts);
+            cArr.push(new THREE.Color().setHSL(baseHue + (rng() - 0.5) * 0.04, 0.42 + rng() * 0.16, 0.34 + rng() * 0.18));
+          }
         }
 
         // 4. Parked Japanese Mamachari Bicycle (自転車)
@@ -927,43 +967,119 @@ export function buildCityScene(data, libs, mood) {
     }
   }
 
-  // 8. Backlit Anime Leaf-Card Trees (forked branches + 13 painterly leaf clusters per tree + contact shadow!)
-  for (const t of data.trees || []) {
-    const s = t.scale || 1.0;
-    const rngT = makeRng(hashStr(`${t.x}_${t.z}`));
-    const r0 = rngT() * Math.PI * 2;
-    pushMat(matTrunks, t.x, 1.3 * s, t.z, r0, s, s, s);
-    pushMat(matBranches, t.x + Math.cos(r0) * 0.25 * s, 2.15 * s, t.z + Math.sin(r0) * 0.25 * s, r0, s, s, s, 0, -0.52);
-    pushMat(matBranches, t.x - Math.cos(r0) * 0.22 * s, 2.05 * s, t.z - Math.sin(r0) * 0.22 * s, r0 + 2.4, s * 0.9, s * 0.9, s * 0.9, 0, 0.48);
-    pushMat(matContactShadows, t.x, 0.052, t.z, 0, 3.6 * s, 1, 3.6 * s);
+  // 8. Procedural Multi-Species Japanese Street Trees (NO two trees alike!)
+  //    Species 0: 榉树 (Zelkova umbrella canopy, deep forest green -> warm olive)
+  //    Species 1: 银杏 / 秋枫 (Ginkgo / Maple, airy fineleaf, amber gold & autumn orange)
+  //    Species 2: 常绿樟树 (Camphor, compact asymmetrical lush evergreen teal-green)
+  //    Species 3: 株立ち (Multi-stem leaning courtyard tree with staggered tiered crowns)
+  const TREE_SPECIES = [
+    { name: 'zelkova',  fine: true,  hRange: [2.4, 3.6], spread: [1.3, 2.0], coreHSL: [0.30, 0.44, 0.26], tipHSL: [0.22, 0.52, 0.46], bark: 0x5c4a40 },
+    { name: 'ginkgo',   fine: true,  hRange: [2.7, 4.1], spread: [1.0, 1.6], coreHSL: [0.11, 0.62, 0.38], tipHSL: [0.13, 0.78, 0.58], bark: 0x6b5c50 },
+    { name: 'camphor',  fine: false, hRange: [1.9, 2.9], spread: [1.2, 1.8], coreHSL: [0.37, 0.48, 0.22], tipHSL: [0.31, 0.46, 0.38], bark: 0x4f3e36 },
+    { name: 'maple',    fine: true,  hRange: [2.1, 3.2], spread: [1.1, 1.7], coreHSL: [0.05, 0.64, 0.32], tipHSL: [0.09, 0.76, 0.52], bark: 0x54423b },
+  ];
 
-    // 13 layered crossed leaf clusters forming a rich, airy Makoto Shinkai canopy
-    const clusters = [
-      [0.0, 3.45, 0.0, 1.25],
-      [0.82, 2.75, 0.35, 1.05],
-      [-0.78, 2.85, -0.35, 1.1],
-      [0.32, 3.95, -0.25, 0.98],
-      [-0.45, 3.75, 0.45, 0.95],
-      [0.58, 3.35, -0.68, 0.95],
-      [-0.65, 3.15, 0.62, 0.92],
-      [0.12, 2.55, 0.82, 0.88],
-      [-0.18, 2.65, -0.82, 0.90],
-      [1.05, 2.95, -0.22, 0.82],
-      [-1.02, 2.75, 0.15, 0.84],
-      [0.0, 4.25, 0.08, 0.80],
-      [0.42, 2.45, 0.55, 0.78],
-    ];
-    for (const [ox, oy, oz, rad] of clusters) {
-      pushMat(
-        matLeafCards,
-        t.x + ox * s,
-        oy * s,
-        t.z + oz * s,
-        rngT() * Math.PI * 2,
-        rad * s,
-        rad * s * 0.92,
-        rad * s
-      );
+  const leafSpots = [];
+  for (let tIdx = 0; tIdx < (data.trees || []).length; tIdx++) {
+    const t = data.trees[tIdx];
+    const rngT = makeRng(hashStr(`${t.x}_${t.z}_${tIdx}`) ^ 0x9e3779b9);
+    const s = (t.scale || 1.0) * (0.82 + rngT() * 0.44);
+
+    // Weighted species distribution: mostly lush Zelkova & Evergreen Camphor, ~35% golden Ginkgo & warm Maple!
+    const spPick = rngT();
+    const sp = spPick < 0.36 ? TREE_SPECIES[0] : spPick < 0.64 ? TREE_SPECIES[2] : spPick < 0.86 ? TREE_SPECIES[1] : TREE_SPECIES[3];
+    const multiStem = rngT() < 0.26;
+    const barkCol = new THREE.Color(sp.bark).offsetHSL((rngT() - 0.5) * 0.03, 0, (rngT() - 0.5) * 0.08);
+
+    const trunkH = (sp.hRange[0] + rngT() * (sp.hRange[1] - sp.hRange[0])) * s;
+    const baseRad = (0.14 + rngT() * 0.07) * s;
+    const leanX = (rngT() - 0.5) * 0.55 * s;
+    const leanZ = (rngT() - 0.5) * 0.55 * s;
+
+    pushMat(matContactShadows, t.x, 0.052, t.z, 0, (2.6 + rngT() * 1.4) * s, 1, (2.6 + rngT() * 1.4) * s);
+
+    const lArr = sp.fine ? matFineLeaves : matBroadLeaves;
+    const cArr = sp.fine ? colFineLeaves : colBroadLeaves;
+    const branchTips = [];
+
+    if (multiStem) {
+      // Multi-stem Japanese courtyard tree (株立ち): 2~3 diverging slender trunks!
+      const stems = rngT() < 0.5 ? 2 : 3;
+      const a0 = rngT() * Math.PI * 2;
+      for (let st = 0; st < stems; st++) {
+        const a = a0 + (st / stems) * Math.PI * 2 + (rngT() - 0.5) * 0.6;
+        const sh = trunkH * (0.72 + rngT() * 0.38);
+        const reach = (0.55 + rngT() * 0.55) * s;
+        const mx = t.x + Math.cos(a) * reach * 0.45;
+        const mz = t.z + Math.sin(a) * reach * 0.45;
+        const tx = t.x + Math.cos(a) * reach;
+        const tz = t.z + Math.sin(a) * reach;
+        pushLimb(matTrunks, colTrunks, barkCol, t.x, 0, t.z, mx, sh * 0.52, mz, baseRad * 0.68);
+        pushLimb(matTrunks, colTrunks, barkCol, mx, sh * 0.50, mz, tx, sh, tz, baseRad * 0.44);
+        branchTips.push({ x: tx, y: sh, z: tz, r: (0.85 + rngT() * 0.45) * s });
+      }
+    } else {
+      // Natural two-segment organically curved trunk + 3~5 asymmetric spreading boughs
+      const midX = t.x + leanX * 0.45;
+      const midZ = t.z + leanZ * 0.45;
+      const topX = t.x + leanX;
+      const topZ = t.z + leanZ;
+      pushLimb(matTrunks, colTrunks, barkCol, t.x, 0, t.z, midX, trunkH * 0.54, midZ, baseRad);
+      pushLimb(matTrunks, colTrunks, barkCol, midX, trunkH * 0.50, midZ, topX, trunkH, topZ, baseRad * 0.68);
+      branchTips.push({ x: topX, y: trunkH + 0.35 * s, z: topZ, r: (1.05 + rngT() * 0.42) * s });
+
+      const bCount = 3 + Math.floor(rngT() * 3);
+      const a0 = rngT() * Math.PI * 2;
+      for (let bi = 0; bi < bCount; bi++) {
+        const a = a0 + (bi / bCount) * Math.PI * 2 + (rngT() - 0.5) * 0.75;
+        const startFrac = 0.56 + rngT() * 0.32;
+        const sx = t.x + leanX * startFrac;
+        const sy = trunkH * startFrac;
+        const sz = t.z + leanZ * startFrac;
+        const spread = (sp.spread[0] + rngT() * (sp.spread[1] - sp.spread[0])) * s;
+        const ex = sx + Math.cos(a) * spread;
+        const ey = sy + (0.55 + rngT() * 0.95) * s;
+        const ez = sz + Math.sin(a) * spread;
+        pushLimb(matTrunks, colTrunks, barkCol, sx, sy, sz, ex, ey, ez, baseRad * (0.42 + rngT() * 0.14));
+        branchTips.push({ x: ex, y: ey, z: ez, r: (0.82 + rngT() * 0.45) * s });
+      }
+    }
+
+    // Spawn organically jittered leaf clusters around every branch tip (asymmetrical & airy!)
+    const hueJitter = (rngT() - 0.5) * 0.045;
+    for (const tip of branchTips) {
+      const subClusters = 3 + Math.floor(rngT() * 3);
+      for (let ci = 0; ci < subClusters; ci++) {
+        const a = rngT() * Math.PI * 2;
+        const dist = ci === 0 ? 0.15 * tip.r : (0.35 + rngT() * 0.65) * tip.r;
+        const dy = (rngT() - 0.35) * 0.85 * tip.r;
+        const lx = tip.x + Math.cos(a) * dist;
+        const ly = Math.max(1.5, tip.y + dy);
+        const lz = tip.z + Math.sin(a) * dist;
+        const scX = (0.72 + rngT() * 0.62) * tip.r;
+        const scY = scX * (0.76 + rngT() * 0.42);
+        const scZ = scX * (0.82 + rngT() * 0.36);
+
+        pushMat(
+          lArr,
+          lx, ly, lz,
+          rngT() * Math.PI * 2,
+          scX, scY, scZ,
+          (rngT() - 0.5) * 0.35,
+          (rngT() - 0.5) * 0.35
+        );
+
+        // Height + outer position drives rich color gradation from deep shaded core to sunlit outer tips!
+        const heightT = THREE.MathUtils.clamp((ly - trunkH * 0.65) / (trunkH * 0.75 + 0.5), 0, 1);
+        const mixT = THREE.MathUtils.clamp(heightT * 0.7 + rngT() * 0.35, 0, 1);
+        const hC = THREE.MathUtils.lerp(sp.coreHSL[0], sp.tipHSL[0], mixT) + hueJitter + (rngT() - 0.5) * 0.025;
+        const sC = THREE.MathUtils.lerp(sp.coreHSL[1], sp.tipHSL[1], mixT) + (rngT() - 0.5) * 0.08;
+        const lC = THREE.MathUtils.lerp(sp.coreHSL[2], sp.tipHSL[2], mixT) + (rngT() - 0.5) * 0.07;
+        cArr.push(new THREE.Color().setHSL((hC + 1) % 1, THREE.MathUtils.clamp(sC, 0.2, 0.88), THREE.MathUtils.clamp(lC, 0.14, 0.68)));
+      }
+      if (sp.name === 'ginkgo' || sp.name === 'maple') {
+        leafSpots.push({ x: tip.x, y: tip.y, z: tip.z, color: sp.name === 'maple' ? 0xe0683c : 0xf2c24e });
+      }
     }
   }
 
@@ -982,7 +1098,6 @@ export function buildCityScene(data, libs, mood) {
   addBatch(root, createInstancedBatch(new THREE.BoxGeometry(1.0, 0.92, 0.06), libs.darkMetalMat, matBalconyRails, true));
   addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.022, 0.022, 1.05, 5), libs.darkMetalMat, matStruts, false));
   addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.22, 0.17, 0.46, 8), libs.potMat, matPots, true));
-  addBatch(propsGroup, createInstancedBatch(new THREE.DodecahedronGeometry(0.38, 1), libs.shrubMat, matShrubs, true));
   addBatch(propsGroup, createInstancedBatch(new THREE.BoxGeometry(0.56, 0.92, 0.42), libs.woodMat, matMenuBoards, true));
   addBatch(propsGroup, createInstancedBatch(new THREE.SphereGeometry(0.18, 8, 8).scale(1, 1.45, 1), libs.lanternRedMat, matLanternRed, false));
   addBatch(propsGroup, createInstancedBatch(new THREE.SphereGeometry(0.17, 8, 8).scale(1, 1.35, 1), libs.lanternWarmMat, matLanternWarm, false));
@@ -990,13 +1105,30 @@ export function buildCityScene(data, libs, mood) {
   addBatch(propsGroup, createInstancedBatch(new THREE.BoxGeometry(0.92, 0.07, 0.06), libs.bikeMats[0], matBikeFrames, true));
   addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.045, 0.055, 3.1, 6), libs.concreteMat, matMirrorPosts, true));
   addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.36, 0.36, 0.09, 12).rotateX(Math.PI * 0.5), libs.mirrorGlassMat, matMirrors, false));
-  addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.12, 0.21, 2.6, 7), libs.trunkMat, matTrunks, true));
-  addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.06, 0.10, 1.45, 6), libs.trunkMat, matBranches, true));
-  addBatch(propsGroup, createInstancedBatch(createLeafClusterGeometry(), libs.foliageCardMat, matLeafCards, true, true));
+  addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.75, 1.0, 1.0, 7), libs.trunkMat, matTrunks, true, false, colTrunks));
+  const leafGeo = createLeafClusterGeometry();
+  addBatch(propsGroup, createInstancedBatch(leafGeo, libs.foliageBroadMat, matBroadLeaves, true, true, colBroadLeaves));
+  addBatch(propsGroup, createInstancedBatch(leafGeo, libs.foliageFineMat, matFineLeaves, true, true, colFineLeaves));
   addBatch(roadsGroup, createInstancedBatch(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), libs.contactShadowMat, matContactShadows, false, false));
 
-  // 9. Golden sunset dust motes
-  const dustCount = 260;
+  // 9. Gently Drifting Sunset Autumn Leaves fluttering from trees!
+  const fallingLeaves = [];
+  const flGeo = new THREE.PlaneGeometry(0.16, 0.09);
+  const flMatGold = new THREE.MeshBasicMaterial({ color: 0xf5c85c, side: THREE.DoubleSide });
+  const flMatRed = new THREE.MeshBasicMaterial({ color: 0xe37246, side: THREE.DoubleSide });
+  for (let i = 0; i < 42; i++) {
+    const sp = leafSpots.length ? leafSpots[i % leafSpots.length] : { x: (Math.random() - 0.5) * 90, y: 4.5, z: (Math.random() - 0.5) * 90, color: 0xf5c85c };
+    const m = new THREE.Mesh(flGeo, sp.color === 0xe0683c ? flMatRed : flMatGold);
+    const ox = sp.x + (Math.random() - 0.5) * 8;
+    const oz = sp.z + (Math.random() - 0.5) * 8;
+    const y0 = sp.y + Math.random() * 2.5;
+    m.position.set(ox, 0.3 + Math.random() * y0, oz);
+    propsGroup.add(m);
+    fallingLeaves.push({ mesh: m, ox, oz, yTop: y0, phase: Math.random() * 6.28, speed: 0.45 + Math.random() * 0.45 });
+  }
+
+  // 10. Golden sunset dust motes
+  const dustCount = 240;
   const dustPos = new Float32Array(dustCount * 3);
   for (let i = 0; i < dustCount; i++) {
     dustPos[i * 3] = (Math.random() - 0.5) * 220;
@@ -1016,7 +1148,7 @@ export function buildCityScene(data, libs, mood) {
   const dust = new THREE.Points(dustGeo, dustMat);
   root.add(dust);
 
-  // 10. Silhouetted sunset birds
+  // 11. Silhouetted sunset birds
   const birds = [];
   const birdMat = new THREE.MeshBasicMaterial({ color: 0x261629, side: THREE.DoubleSide });
   for (let i = 0; i < 6; i++) {
@@ -1059,6 +1191,19 @@ export function buildCityScene(data, libs, mood) {
       w.group.userData.legL.rotation.x = stride * 0.42;
       w.group.userData.legR.rotation.x = -stride * 0.42;
       w.group.position.y = 0.04 + Math.abs(stride) * 0.04;
+    }
+
+    // Gently drifting autumn leaves
+    for (const fl of fallingLeaves) {
+      fl.mesh.position.y -= fl.speed * dt;
+      if (fl.mesh.position.y < 0.12) {
+        fl.mesh.position.set(fl.ox, fl.yTop, fl.oz);
+      } else {
+        fl.mesh.position.x += Math.sin(elapsed * 1.6 + fl.phase) * 0.65 * dt;
+        fl.mesh.position.z += Math.cos(elapsed * 1.3 + fl.phase) * 0.45 * dt;
+        fl.mesh.rotation.x += dt * 2.1;
+        fl.mesh.rotation.y += dt * 1.7;
+      }
     }
 
     dust.position.y = Math.sin(elapsed * 0.35) * 0.8;
