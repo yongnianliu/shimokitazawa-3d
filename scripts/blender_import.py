@@ -49,6 +49,27 @@ def build_extruded_polygon(name, poly_xz, height, collection):
     return obj
 
 
+def get_style_material(style_name):
+    palette = {
+        "cream_tile": (0.85, 0.80, 0.72, 1.0),
+        "warm_plaster": (0.83, 0.72, 0.65, 1.0),
+        "shibuya_concrete": (0.68, 0.70, 0.76, 1.0),
+        "timber_retro": (0.65, 0.50, 0.38, 1.0),
+        "terracotta_brick": (0.68, 0.42, 0.35, 1.0),
+        "skyline": (0.34, 0.26, 0.38, 1.0),
+    }
+    mat_name = f"Mat_{style_name}"
+    mat = bpy.data.materials.get(mat_name)
+    if not mat:
+        mat = bpy.data.materials.new(mat_name)
+        mat.use_nodes = True
+        bsdf = mat.node_tree.nodes.get("Principled BSDF")
+        if bsdf:
+            bsdf.inputs["Base Color"].default_value = palette.get(style_name, (0.75, 0.72, 0.70, 1.0))
+            bsdf.inputs["Roughness"].default_value = 0.82
+    return mat
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else ["data/shimokitazawa.json"]
     in_path = Path(argv[0])
@@ -61,13 +82,19 @@ def main():
 
     for b in data.get("buildings", []):
         col = col_core if b.get("zone") == "core" else col_sky
-        build_extruded_polygon(b["id"], b["polygon"], b["height"], col)
+        obj = build_extruded_polygon(b["id"], b["polygon"], b["height"], col)
+        obj.data.materials.append(get_style_material(b.get("style", "cream_tile")))
 
     print(f"Imported {len(data.get('buildings', []))} buildings into Blender.")
     if out_glb:
         out_glb.parent.mkdir(parents=True, exist_ok=True)
-        bpy.ops.export_scene.gltf(filepath=str(out_glb), export_format="GLB")
-        print(f"Exported {out_glb}")
+        bpy.ops.export_scene.gltf(
+            filepath=str(out_glb),
+            export_format="GLB",
+            export_draco_mesh_compression_enable=True,
+            export_draco_mesh_compression_level=6,
+        )
+        print(f"Exported Draco-compressed {out_glb}")
 
 
 if __name__ == "__main__":

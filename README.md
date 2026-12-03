@@ -14,16 +14,22 @@
   6. **`InstancedMesh` 批处理 + 2D 防穿墙碰撞 + 电影焦段（35 / 50 / 85mm）+ 零 MP3 Web Audio 环境音**。
 - **手机端单手交互 + 实时 OSM 拉取**：4 个一键打卡机位、3 种时段（`黄昏` / `逢魔` / `蓝调`）、设置面板可逐项实时开关对比效果，并支持一键拉取真实 OSM 街区数据。
 
-## 向阶段 2（Mac mini M4）过渡
+## 技术文档与阶段 2（Mac mini M4）迁移
 
-数据层、生成层与渲染层解耦，共用同一份 `data/*.json` 结构：
+- **纯 Web 标杆技术架构与避坑手册**：[`docs/WEB_ARCHITECTURE.md`](./docs/WEB_ARCHITECTURE.md)
+- **Mac mini M4（Blender + PLATEAU LOD2）迁移指南**：[`docs/MAC_M4_PHASE2.md`](./docs/MAC_M4_PHASE2.md)
+
+快速命令（在 Mac mini M4 上运行）：
 
 ```bash
-# 1. 在 Mac mini M4 上拉取任意日本街区真实 OSM 数据
-python3 scripts/fetch_osm.py --preset shimokitazawa --out data/shimokitazawa.json
+# 1. 拉取任意日本街区真实 OSM 数据
+python3 scripts/fetch_osm.py --preset shimokitazawa --out data/shimokitazawa_osm.json
 
-# 2. 一键导入 Blender（并可导出轻量化 .glb 回传 GitHub Pages 手机预览）
-blender --background --python scripts/blender_import.py -- data/shimokitazawa.json out/district.glb
+# 2. 导入 Blender 生成白模并导出 Draco 压缩 .glb
+blender --background --python scripts/blender_import.py -- data/shimokitazawa_osm.json assets/district.glb
+
+# 3. 一键推回 GitHub Pages，手机打开 ?glb=./assets/district.glb 实时预览
+./scripts/sync_preview.sh "Mac M4: 更新实景街区"
 ```
 
 ## 本地运行

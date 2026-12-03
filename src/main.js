@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import {
   MOODS,
   bakeSkyEnvMap,
@@ -13,7 +15,7 @@ import { fetchLiveOSM } from './osmLoader.js';
 import { createHDRPipeline, createPlanarReflector } from './postFx.js';
 
 /* =========================================================
- *  下北沢・雨后黄昏 3D (v2 — PBR + PMREM + Planar Reflection + HDR AgX Bloom)
+ *  下北沢・雨后黄昏 3D (v4.1 Web 标杆 + Mac mini M4 GLB 预览桥接)
  * ========================================================= */
 
 const $ = (id) => document.getElementById(id);
@@ -41,6 +43,9 @@ const ui = {
   chkProps: $('chk-props'),
   lensBar: $('lens-bar'),
   btnExport: $('btn-export'),
+  btnLoadGlb: $('btn-load-glb'),
+  btnPickGlb: $('btn-pick-glb'),
+  fileGlb: $('file-glb'),
   toast: $('toast'),
 };
 
@@ -214,6 +219,11 @@ function applyMood(key) {
 
 /* ---------- Load & Build City ---------- */
 function mountDistrict(data) {
+  if (customGlbRoot) {
+    scene.remove(customGlbRoot);
+    customGlbRoot.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    customGlbRoot = null;
+  }
   if (city) {
     scene.remove(city.root);
     city.root.traverse((obj) => {
@@ -469,6 +479,67 @@ ui.btnExport.addEventListener('click', () => {
   showToast('已导出 JSON，可用 scripts/blender_import.py 导入 Blender');
 });
 
+/* ---------- Phase 2 Bridge: Load Mac mini M4 Blender/PLATEAU .glb into this HDR Sunset Pipeline ---------- */
+const gltfLoader = new GLTFLoader();
+const dracoLoader = new DRACOLoader();
+dracoLoader.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/');
+gltfLoader.setDRACOLoader(dracoLoader);
+
+let customGlbRoot = null;
+async function loadGLBScene(url, label = 'Blender GLB 模型') {
+  showToast(`正在加载 ${label}…`, 0);
+  try {
+    const gltf = await gltfLoader.loadAsync(url);
+    if (customGlbRoot) {
+      scene.remove(customGlbRoot);
+      customGlbRoot.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    }
+    if (city) {
+      scene.remove(city.root);
+      city = null;
+    }
+
+    const root = gltf.scene;
+    let meshCount = 0;
+    root.traverse((o) => {
+      if (o.isMesh) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+        meshCount++;
+      }
+    });
+
+    // Auto-frame camera nicely to the loaded GLB bounds
+    const box = new THREE.Box3().setFromObject(root);
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    // Shift horizontally to origin and rest bottom on y = 0 if needed
+    root.position.set(-center.x, -box.min.y, -center.z);
+    scene.add(root);
+    customGlbRoot = root;
+
+    const span = Math.max(size.x, size.z, 40);
+    camera.position.set(span * 0.52, Math.max(24, size.y * 1.4), span * 0.56);
+    controls.target.set(0, Math.min(8, size.y * 0.25), 0);
+    setNavMode('orbit', true);
+
+    ui.title.textContent = label;
+    ui.meta.textContent = `GLB 实景模式 · ${meshCount} 网格 · ${currentMood.label}`;
+    showToast(`已加载 ${label}（${meshCount} 个网格）`);
+  } catch (err) {
+    showToast(`GLB 加载失败：${err.message || '请先在 Mac mini M4 导出 assets/district.glb'}`, 4000);
+  }
+}
+
+ui.btnLoadGlb.addEventListener('click', () => loadGLBScene('./assets/district.glb', 'Blender 实景街区'));
+ui.btnPickGlb.addEventListener('click', () => ui.fileGlb.click());
+ui.fileGlb.addEventListener('change', (e) => {
+  const f = e.target.files?.[0];
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  loadGLBScene(url, f.name.replace(/\.(glb|gltf)$/i, '')).finally(() => URL.revokeObjectURL(url));
+});
+
 /* ---------- 2D Polygon Sliding Wall Collision (防穿墙) ---------- */
 function pointInPoly(px, pz, poly) {
   let inside = false;
@@ -615,7 +686,13 @@ function animate(now) {
 }
 
 /* ---------- Boot ---------- */
-loadBuiltin().then(() => {
-  goToPreset('overview', true);
-  requestAnimationFrame(animate);
-});
+const glbParam = new URLSearchParams(window.location.search).get('glb');
+if (glbParam) {
+  applyMood('sunset');
+  loadGLBScene(glbParam, 'Blender 实景预览').then(() => requestAnimationFrame(animate));
+} else {
+  loadBuiltin().then(() => {
+    goToPreset('overview', true);
+    requestAnimationFrame(animate);
+  });
+}
