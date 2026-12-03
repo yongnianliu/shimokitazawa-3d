@@ -30,12 +30,16 @@ const ui = {
   moodBar: $('mood-bar'),
   joystick: $('joystick'),
   joyKnob: $('joy-knob'),
+  chkInterior: $('chk-interior'),
+  chkGodRays: $('chk-godrays'),
   chkBloom: $('chk-bloom'),
   chkWet: $('chk-wet'),
   chkAO: $('chk-ao'),
+  chkCollide: $('chk-collide'),
   chkOutlines: $('chk-outlines'),
   chkPoles: $('chk-poles'),
   chkProps: $('chk-props'),
+  lensBar: $('lens-bar'),
   btnExport: $('btn-export'),
   toast: $('toast'),
 };
@@ -176,7 +180,8 @@ function applyMood(key) {
 
   libs.bldUniforms.uSunDirW.value.copy(m.sunDir);
   libs.bldUniforms.uRimCol.value.setHex(m.rimColor);
-  libs.bldUniforms.uRimStr.value = m.rimStrength;
+  libs.bldUniforms.uRimStr.value = ui.chkAO.checked ? m.rimStrength : 0.0;
+  libs.bldUniforms.uWinGlow.value = m.windowGlow;
   libs.roadUniforms.uSunDirW.value.copy(m.sunDir);
   libs.roadUniforms.uSunColW.value.setHex(m.sunColor);
 
@@ -391,6 +396,9 @@ function toggleDrawer(force) {
 ui.btnDrawer.addEventListener('click', () => toggleDrawer());
 ui.btnCloseDrawer.addEventListener('click', () => toggleDrawer(false));
 
+ui.chkInterior.addEventListener('change', () => {
+  libs.bldUniforms.uInteriorOn.value = ui.chkInterior.checked ? 1.0 : 0.0;
+});
 ui.chkBloom.addEventListener('change', () => {
   renderer.toneMapping = ui.chkBloom.checked ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = currentMood.exposure;
@@ -413,28 +421,41 @@ ui.chkProps.addEventListener('change', () => {
   if (city) city.propsGroup.visible = ui.chkProps.checked;
 });
 
-document.querySelector('.preset-grid').addEventListener('click', async (e) => {
-  const btn = e.target.closest('.preset-btn');
+// Cinema Lens Focal Length Switcher (35mm / 50mm / 85mm telephoto compression!)
+const LENS_FOV = { '35': 55, '50': 38, '85': 24 };
+ui.lensBar.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-lens]');
   if (!btn) return;
-  const src = btn.dataset.source;
-  for (const b of document.querySelectorAll('.preset-btn')) b.classList.toggle('active', b === btn);
+  for (const b of ui.lensBar.querySelectorAll('[data-lens]')) b.classList.toggle('active', b === btn);
+  const fov = LENS_FOV[btn.dataset.lens] || 55;
+  camera.fov = fov;
+  camera.updateProjectionMatrix();
+  showToast(`已切换 ${btn.dataset.lens}mm 电影焦段`);
+});
 
-  if (src === 'builtin') {
-    await loadBuiltin();
-    goToPreset('overview');
-    showToast('已切换回内置下北沢街区');
-    return;
-  }
+const osmSourceBtns = Array.from(document.querySelectorAll('[data-source]'));
+osmSourceBtns.forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const src = btn.dataset.source;
+    osmSourceBtns.forEach((b) => b.classList.toggle('active', b === btn));
 
-  showToast('正在从 OpenStreetMap 拉取真实街区…', 0);
-  try {
-    const data = await fetchLiveOSM(src);
-    mountDistrict(data);
-    goToPreset('overview');
-    showToast(`加载完成：${data.meta.name}（${city.stats.core} 栋建筑）`);
-  } catch (err) {
-    showToast(`OSM 拉取失败：${err.message}`, 3600);
-  }
+    if (src === 'builtin') {
+      await loadBuiltin();
+      goToPreset('overview');
+      showToast('已切换回内置下北沢街区');
+      return;
+    }
+
+    showToast('正在从 OpenStreetMap 拉取真实街区…', 0);
+    try {
+      const data = await fetchLiveOSM(src);
+      mountDistrict(data);
+      goToPreset('overview');
+      showToast(`加载完成：${data.meta.name}（${city.stats.core} 栋建筑）`);
+    } catch (err) {
+      showToast(`OSM 拉取失败：${err.message}`, 3600);
+    }
+  });
 });
 
 ui.btnExport.addEventListener('click', () => {
@@ -447,6 +468,59 @@ ui.btnExport.addEventListener('click', () => {
   URL.revokeObjectURL(a.href);
   showToast('已导出 JSON，可用 scripts/blender_import.py 导入 Blender');
 });
+
+/* ---------- 2D Polygon Sliding Wall Collision (防穿墙) ---------- */
+function pointInPoly(px, pz, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, zi] = poly[i];
+    const [xj, zj] = poly[j];
+    if (((zi > pz) !== (zj > pz)) && px < ((xj - xi) * (pz - zi)) / (zj - zi + 1e-9) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function resolveWalkCollision(x, z, radius = 0.9) {
+  if (!city || !city.colliders || !ui.chkCollide.checked) return { x, z };
+  let rx = x, rz = z;
+  for (let pass = 0; pass < 2; pass++) {
+    for (const c of city.colliders) {
+      if (rx < c.minX - radius || rx > c.maxX + radius || rz < c.minZ - radius || rz > c.maxZ + radius) continue;
+      const poly = c.poly;
+      const inside = pointInPoly(rx, rz, poly);
+
+      // Find closest point on polygon boundary
+      let bestDist2 = Infinity, bestCx = rx, bestCz = rz;
+      for (let i = 0; i < poly.length; i++) {
+        const [ax, az] = poly[i];
+        const [bx, bz] = poly[(i + 1) % poly.length];
+        const vx = bx - ax, vz = bz - az;
+        const len2 = vx * vx + vz * vz;
+        const t = len2 > 1e-6 ? Math.max(0, Math.min(1, ((rx - ax) * vx + (rz - az) * vz) / len2)) : 0;
+        const cx = ax + vx * t, cz = az + vz * t;
+        const d2 = (rx - cx) ** 2 + (rz - cz) ** 2;
+        if (d2 < bestDist2) { bestDist2 = d2; bestCx = cx; bestCz = cz; }
+      }
+
+      const dist = Math.sqrt(bestDist2);
+      if (inside) {
+        // Push outward past nearest wall edge
+        const nx = bestCx - rx, nz = bestCz - rz;
+        const nLen = Math.hypot(nx, nz) || 1;
+        rx = bestCx + (nx / nLen) * radius;
+        rz = bestCz + (nz / nLen) * radius;
+      } else if (dist < radius && dist > 1e-5) {
+        // Slide smoothly along exterior wall
+        const push = (radius - dist) / dist;
+        rx += (rx - bestCx) * push;
+        rz += (rz - bestCz) * push;
+      }
+    }
+  }
+  return { x: rx, z: rz };
+}
 
 /* ---------- Resize ---------- */
 function resize() {
@@ -511,17 +585,18 @@ function animate(now) {
       const speed = 11.5 * dt;
       moveFwd.set(-Math.sin(walkState.yaw), 0, -Math.cos(walkState.yaw));
       moveRight.set(Math.cos(walkState.yaw), 0, -Math.sin(walkState.yaw));
-      camera.position.addScaledVector(moveFwd, fwd * speed);
-      camera.position.addScaledVector(moveRight, strafe * speed);
-      camera.position.x = THREE.MathUtils.clamp(camera.position.x, -122, 122);
-      camera.position.z = THREE.MathUtils.clamp(camera.position.z, -122, 122);
+      const nx = THREE.MathUtils.clamp(camera.position.x + moveFwd.x * fwd * speed + moveRight.x * strafe * speed, -122, 122);
+      const nz = THREE.MathUtils.clamp(camera.position.z + moveFwd.z * fwd * speed + moveRight.z * strafe * speed, -122, 122);
+      const resolved = resolveWalkCollision(nx, nz, 0.9);
+      camera.position.x = resolved.x;
+      camera.position.z = resolved.z;
       camera.position.y = 1.95;
     }
   } else {
     controls.update();
   }
 
-  // Real-Time Planar Reflection Pass (only when wet road enabled and camera isn't high overhead)
+  // Real-Time Planar Reflection Pass
   if (city && ui.chkWet.checked && camera.position.y < 65) {
     const ok = planarReflector.render(renderer, scene, camera, [city.roadsGroup], 0.42);
     libs.roadUniforms.uReflOn.value = ok ? 1.0 : 0.0;
@@ -529,10 +604,11 @@ function animate(now) {
     libs.roadUniforms.uReflOn.value = 0.0;
   }
 
-  // Render HDR Scene + Multi-Pass Bloom + AgX Tone Mapping
+  // Render HDR Scene + Multi-Pass Bloom + Volumetric Sunset God Rays + AgX Tone Mapping
   hdrPipeline.render(scene, camera, currentMood.sunDir, {
     bloomEnabled: ui.chkBloom.checked,
     bloomStrength: currentMood.bloomStrength,
+    godRayStrength: ui.chkGodRays.checked ? currentMood.godRayStrength : 0.0,
     exposure: currentMood.exposure,
     sunColor: currentMood.sunColor,
   });

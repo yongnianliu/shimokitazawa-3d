@@ -209,7 +209,7 @@ function pushMat(arr, x, y, z, ry = 0, sx = 1, sy = 1, sz = 1, rx = 0, rz = 0) {
 
 /* ---------- Stylized Anime Pedestrian Builder ---------- */
 const COAT_COLORS = [0x2b364f, 0x7a4448, 0x3f4e45, 0x9c7f66, 0x353142, 0xb88c6c, 0x4b5d7a];
-function createPedestrian(seed, skinMat, darkMat) {
+function createPedestrian(seed, skinMat, darkMat, vinylMat) {
   const g = new THREE.Group();
   const coatMat = new THREE.MeshStandardMaterial({
     color: COAT_COLORS[seed % COAT_COLORS.length],
@@ -217,35 +217,95 @@ function createPedestrian(seed, skinMat, darkMat) {
   });
   const hairMat = new THREE.MeshStandardMaterial({ color: 0x221b26, roughness: 0.7 });
 
-  // Legs (animated in update)
-  const legGeo = new THREE.CylinderGeometry(0.065, 0.055, 0.72, 6);
+  const legGeo = new THREE.CylinderGeometry(0.062, 0.052, 0.72, 6);
   legGeo.translate(0, -0.36, 0);
   const legL = new THREE.Mesh(legGeo, darkMat);
-  legL.position.set(-0.09, 0.74, 0);
+  legL.position.set(-0.085, 0.74, 0);
   legL.castShadow = true;
   const legR = new THREE.Mesh(legGeo, darkMat);
-  legR.position.set(0.09, 0.74, 0);
+  legR.position.set(0.085, 0.74, 0);
   legR.castShadow = true;
 
-  // Coat / Torso
-  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.21, 0.72, 8), coatMat);
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.205, 0.72, 8), coatMat);
   torso.position.y = 1.06;
   torso.castShadow = true;
 
-  // Head + hair cap
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.125, 8, 8), skinMat);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.122, 8, 8), skinMat);
   head.position.y = 1.54;
   head.castShadow = true;
-  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.132, 8, 8, 0, Math.PI * 2, 0, Math.PI * 0.62), hairMat);
+  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 8, 0, Math.PI * 2, 0, Math.PI * 0.62), hairMat);
   hair.position.set(0, 1.56, -0.01);
 
-  // Shoulder bag
-  const bag = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.24, 0.22), darkMat);
-  bag.position.set(0.21, 0.92, 0.04);
+  if (seed % 4 === 0) {
+    // Iconic Shimokitazawa indie band guitar gig bag on back!
+    const gig = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.88, 0.10), darkMat);
+    gig.position.set(0.03, 1.24, -0.20);
+    gig.rotation.z = -0.22;
+    gig.castShadow = true;
+    g.add(gig);
+  } else if (seed % 5 === 0) {
+    // Post-rain folded clear vinyl umbrella (ビニール傘) held in hand
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.72, 5), darkMat);
+    shaft.position.set(0.22, 0.66, 0.08);
+    shaft.rotation.x = 0.25;
+    const canopy = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.52, 7), vinylMat);
+    canopy.position.set(0.22, 0.56, 0.11);
+    canopy.rotation.x = Math.PI + 0.25;
+    g.add(shaft, canopy);
+  } else {
+    const bag = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.24, 0.22), darkMat);
+    bag.position.set(0.21, 0.92, 0.04);
+    g.add(bag);
+  }
 
-  g.add(legL, legR, torso, head, hair, bag);
+  g.add(legL, legR, torso, head, hair);
   g.userData = { legL, legR };
   return g;
+}
+
+/* ---------- Crossed Anime Leaf Cluster Card Geometry (Upward-Biased Spherical Normals) ---------- */
+function createLeafClusterGeometry() {
+  const positions = [];
+  const normals = [];
+  const uvs = [];
+  const indices = [];
+  let vi = 0;
+
+  // Two crossed vertical/tilted quads per leaf cluster so canopy looks lush from every angle!
+  const cards = [
+    { ry: 0, tilt: 0.18 },
+    { ry: Math.PI * 0.5, tilt: -0.18 },
+  ];
+  for (const { ry, tilt } of cards) {
+    const c = Math.cos(ry), s = Math.sin(ry);
+    const ct = Math.cos(tilt), st = Math.sin(tilt);
+    const corners = [
+      [-0.75, -0.68, 0, 0, 0],
+      [ 0.75, -0.68, 0, 1, 0],
+      [ 0.75,  0.75, 0, 1, 1],
+      [-0.75,  0.75, 0, 0, 1],
+    ];
+    for (const [lx, ly, lz, u, v] of corners) {
+      const ty = ly * ct - lz * st;
+      const tz = ly * st + lz * ct;
+      const x = lx * c - tz * s;
+      const z = lx * s + tz * c;
+      positions.push(x, ty, z);
+      // Smooth outward-upward spherical normal (anime Normal Transfer trick!)
+      const nl = Math.hypot(x, ty + 0.65, z) || 1;
+      normals.push(x / nl, (ty + 0.65) / nl, z / nl);
+      uvs.push(u, v);
+    }
+    indices.push(vi, vi + 1, vi + 2, vi, vi + 2, vi + 3);
+    vi += 4;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return geo;
 }
 
 /* ---------- Main City Builder ---------- */
@@ -287,9 +347,7 @@ export function buildCityScene(data, libs, mood) {
   const matTanks = [];
   const matTrunks = [];
   const matBranches = [];
-  const matFoliageA = [];
-  const matFoliageB = [];
-  const matFoliageC = [];
+  const matLeafCards = [];
   const matContactShadows = [];
   const matCurbs = [];
   const matPots = [];
@@ -497,7 +555,7 @@ export function buildCityScene(data, libs, mood) {
     const curve = new THREE.CatmullRomCurve3(r.points.map(([x, z]) => new THREE.Vector3(x, 0.05, z)));
     const count = r.kind === 'shopping' ? 4 : r.kind === 'promenade' ? 4 : 2;
     for (let i = 0; i < count; i++) {
-      const ped = createPedestrian(pedSeed++, skinMat, libs.darkMetalMat);
+      const ped = createPedestrian(pedSeed++, skinMat, libs.darkMetalMat, libs.vinylUmbrellaMat);
       // Soft contact shadow under pedestrian
       const sh = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.95).rotateX(-Math.PI / 2), libs.contactShadowMat);
       sh.position.y = 0.02;
@@ -625,10 +683,12 @@ export function buildCityScene(data, libs, mood) {
     trainDrivers.push({ group: trainGroup, curve, offset: 0.42, speed: 0.042 });
   }
 
-  // 7. Buildings (Core PBR + 3D Balconies + Striped Awnings w/ Struts + Lanterns + Bikes + Planters)
+  // 7. Buildings (Core PBR + 3D Balconies + Striped Awnings w/ Struts + Noren + Lanterns + Colliders)
   const vendBodyGeo = new THREE.BoxGeometry(1.05, 1.85, 0.72);
   const vendMats = [libs.concreteMat, libs.concreteMat, libs.concreteMat, libs.concreteMat, libs.vendEmisMat, libs.concreteMat];
+  const norenGeo = new THREE.PlaneGeometry(1.75, 0.72, 1, 4);
   const kawaraList = [libs.roofs.kawaraBlue, libs.roofs.kawaraRed, libs.roofs.kawaraDark];
+  const colliders = [];
   let vendingPlaced = 0;
 
   for (const b of data.buildings || []) {
@@ -642,6 +702,16 @@ export function buildCityScene(data, libs, mood) {
         new THREE.Mesh(createRoofCapGeometry(b.polygon, h), libs.skylineMat)
       );
       continue;
+    }
+
+    // Store 2D polygon + AABB collider for smooth walk-mode wall sliding (防穿墙)
+    {
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (const [px, pz] of b.polygon) {
+        if (px < minX) minX = px; if (px > maxX) maxX = px;
+        if (pz < minZ) minZ = pz; if (pz > maxZ) maxZ = pz;
+      }
+      colliders.push({ poly: ensureCCW(b.polygon), minX, maxX, minZ, maxZ });
     }
 
     const hasShop = Boolean(b.shop) && h > 4.5;
@@ -772,6 +842,14 @@ export function buildCityScene(data, libs, mood) {
             pushMat(arr, mx + tx * off + nx * 0.85, shopH - 0.65, mz + tz * off + nz * 0.85);
           }
         }
+
+        // Swaying Japanese fabric Noren curtain (のれん) above shop entrance!
+        if (eLen >= 4.2 && rng() < 0.34) {
+          const noren = new THREE.Mesh(norenGeo, libs.norenMats[hashStr(b.id) % libs.norenMats.length]);
+          noren.position.set(mx + tx * (eLen * 0.14) + nx * 0.22, shopH - 0.92, mz + tz * (eLen * 0.14) + nz * 0.22);
+          noren.rotation.y = -eAng;
+          propsGroup.add(noren);
+        }
       }
 
       // Glowing Japanese signboard
@@ -849,26 +927,43 @@ export function buildCityScene(data, libs, mood) {
     }
   }
 
-  // 8. Richer Multi-Layered Anime Street Trees (trunk + angled fork + 7 varied foliage puffs + contact shadow!)
+  // 8. Backlit Anime Leaf-Card Trees (forked branches + 13 painterly leaf clusters per tree + contact shadow!)
   for (const t of data.trees || []) {
     const s = t.scale || 1.0;
-    const r0 = hashStr(`${t.x}_${t.z}`) % 6;
-    pushMat(matTrunks, t.x, 1.25 * s, t.z, r0, s, s, s);
-    pushMat(matBranches, t.x + 0.22 * s, 2.05 * s, t.z + 0.1 * s, r0, s, s, s, 0, -0.48);
-    pushMat(matContactShadows, t.x, 0.052, t.z, 0, 3.4 * s, 1, 3.4 * s);
+    const rngT = makeRng(hashStr(`${t.x}_${t.z}`));
+    const r0 = rngT() * Math.PI * 2;
+    pushMat(matTrunks, t.x, 1.3 * s, t.z, r0, s, s, s);
+    pushMat(matBranches, t.x + Math.cos(r0) * 0.25 * s, 2.15 * s, t.z + Math.sin(r0) * 0.25 * s, r0, s, s, s, 0, -0.52);
+    pushMat(matBranches, t.x - Math.cos(r0) * 0.22 * s, 2.05 * s, t.z - Math.sin(r0) * 0.22 * s, r0 + 2.4, s * 0.9, s * 0.9, s * 0.9, 0, 0.48);
+    pushMat(matContactShadows, t.x, 0.052, t.z, 0, 3.6 * s, 1, 3.6 * s);
 
-    const puffs = [
-      [0.0, 3.05, 0.0, 0.92, 0],
-      [0.72, 2.55, 0.36, 0.68, 1],
-      [-0.64, 2.65, -0.38, 0.74, 0],
-      [0.18, 3.68, -0.18, 0.66, 2],
-      [-0.45, 3.25, 0.52, 0.60, 1],
-      [0.52, 3.15, -0.48, 0.58, 2],
-      [0.05, 2.35, 0.65, 0.52, 0],
+    // 13 layered crossed leaf clusters forming a rich, airy Makoto Shinkai canopy
+    const clusters = [
+      [0.0, 3.45, 0.0, 1.25],
+      [0.82, 2.75, 0.35, 1.05],
+      [-0.78, 2.85, -0.35, 1.1],
+      [0.32, 3.95, -0.25, 0.98],
+      [-0.45, 3.75, 0.45, 0.95],
+      [0.58, 3.35, -0.68, 0.95],
+      [-0.65, 3.15, 0.62, 0.92],
+      [0.12, 2.55, 0.82, 0.88],
+      [-0.18, 2.65, -0.82, 0.90],
+      [1.05, 2.95, -0.22, 0.82],
+      [-1.02, 2.75, 0.15, 0.84],
+      [0.0, 4.25, 0.08, 0.80],
+      [0.42, 2.45, 0.55, 0.78],
     ];
-    for (const [ox, oy, oz, rad, matIdx] of puffs) {
-      const target = matIdx === 0 ? matFoliageA : matIdx === 1 ? matFoliageB : matFoliageC;
-      pushMat(target, t.x + ox * s, oy * s, t.z + oz * s, r0, rad * s, rad * s * 0.88, rad * s);
+    for (const [ox, oy, oz, rad] of clusters) {
+      pushMat(
+        matLeafCards,
+        t.x + ox * s,
+        oy * s,
+        t.z + oz * s,
+        rngT() * Math.PI * 2,
+        rad * s,
+        rad * s * 0.92,
+        rad * s
+      );
     }
   }
 
@@ -887,7 +982,7 @@ export function buildCityScene(data, libs, mood) {
   addBatch(root, createInstancedBatch(new THREE.BoxGeometry(1.0, 0.92, 0.06), libs.darkMetalMat, matBalconyRails, true));
   addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.022, 0.022, 1.05, 5), libs.darkMetalMat, matStruts, false));
   addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.22, 0.17, 0.46, 8), libs.potMat, matPots, true));
-  addBatch(propsGroup, createInstancedBatch(new THREE.DodecahedronGeometry(0.38, 1), libs.foliageB, matShrubs, true));
+  addBatch(propsGroup, createInstancedBatch(new THREE.DodecahedronGeometry(0.38, 1), libs.shrubMat, matShrubs, true));
   addBatch(propsGroup, createInstancedBatch(new THREE.BoxGeometry(0.56, 0.92, 0.42), libs.woodMat, matMenuBoards, true));
   addBatch(propsGroup, createInstancedBatch(new THREE.SphereGeometry(0.18, 8, 8).scale(1, 1.45, 1), libs.lanternRedMat, matLanternRed, false));
   addBatch(propsGroup, createInstancedBatch(new THREE.SphereGeometry(0.17, 8, 8).scale(1, 1.35, 1), libs.lanternWarmMat, matLanternWarm, false));
@@ -895,11 +990,9 @@ export function buildCityScene(data, libs, mood) {
   addBatch(propsGroup, createInstancedBatch(new THREE.BoxGeometry(0.92, 0.07, 0.06), libs.bikeMats[0], matBikeFrames, true));
   addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.045, 0.055, 3.1, 6), libs.concreteMat, matMirrorPosts, true));
   addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.36, 0.36, 0.09, 12).rotateX(Math.PI * 0.5), libs.mirrorGlassMat, matMirrors, false));
-  addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.13, 0.22, 2.5, 7), libs.trunkMat, matTrunks, true));
-  addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.07, 0.11, 1.4, 6), libs.trunkMat, matBranches, true));
-  addBatch(propsGroup, createInstancedBatch(new THREE.IcosahedronGeometry(1.0, 1), libs.foliageA, matFoliageA, true, true));
-  addBatch(propsGroup, createInstancedBatch(new THREE.IcosahedronGeometry(1.0, 1), libs.foliageB, matFoliageB, true, true));
-  addBatch(propsGroup, createInstancedBatch(new THREE.IcosahedronGeometry(1.0, 1), libs.foliageC, matFoliageC, true, true));
+  addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.12, 0.21, 2.6, 7), libs.trunkMat, matTrunks, true));
+  addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.06, 0.10, 1.45, 6), libs.trunkMat, matBranches, true));
+  addBatch(propsGroup, createInstancedBatch(createLeafClusterGeometry(), libs.foliageCardMat, matLeafCards, true, true));
   addBatch(roadsGroup, createInstancedBatch(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), libs.contactShadowMat, matContactShadows, false, false));
 
   // 9. Golden sunset dust motes
@@ -953,7 +1046,6 @@ export function buildCityScene(data, libs, mood) {
       }
     }
 
-    // Strolling pedestrians
     for (const w of walkers) {
       w.t += dt * w.speed * w.dir;
       if (w.t > 0.96) { w.t = 0.96; w.dir = -1; }
@@ -995,6 +1087,7 @@ export function buildCityScene(data, libs, mood) {
     lampSprites,
     streetLights,
     dustMat,
+    colliders,
     update,
     getTrainInfo,
     stats: {

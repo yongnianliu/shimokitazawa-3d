@@ -2,16 +2,22 @@ import * as THREE from 'three';
 import {
   FACADE_STYLES,
   createContactShadowTexture,
+  generateAnimeLeafClusterTexture,
   generateAsphaltPBR,
   generateAwningMaterials,
   generateFacadePBR,
   generateKawaraNormal,
+  generateNorenMaterials,
   generateShopfrontPBR,
   generateSidewalkPBR,
 } from './pbrTextures.js';
 
 /* =========================================================
- *  v3 二次元映画風・黄昏 PBR 着色器、PMREM 与自然过渡雨后湿地
+ *  v4 标杆级 Web PBR 动漫映画管线
+ *  - 视差 3D 假室内 (Interior Mapping Shader)
+ *  - 动漫透光叶片树冠 (Subsurface Backlight + GPU Wind Sway)
+ *  - 扩散雨滴涟漪 + 5 点粗糙度模糊倒影
+ *  - 随风轻摆日式暖帘 (のれん)
  * ========================================================= */
 
 export const MOODS = {
@@ -33,9 +39,10 @@ export const MOODS = {
     cloudDark: 0x45305e,
     cloudLit: 0xffcf88,
     skylineColor: 0x5d4166,
-    windowGlow: 0.85,
+    windowGlow: 0.90,
     lampGlow: 1.25,
     bloomStrength: 0.36,
+    godRayStrength: 0.32,
     outlineColor: 0x261529,
     exposure: 1.15,
     rimColor: 0xffad60,
@@ -62,6 +69,7 @@ export const MOODS = {
     windowGlow: 1.65,
     lampGlow: 1.85,
     bloomStrength: 0.46,
+    godRayStrength: 0.38,
     outlineColor: 0x1b1024,
     exposure: 1.15,
     rimColor: 0xff7b59,
@@ -88,6 +96,7 @@ export const MOODS = {
     windowGlow: 2.35,
     lampGlow: 2.4,
     bloomStrength: 0.54,
+    godRayStrength: 0.16,
     outlineColor: 0x100f21,
     exposure: 1.18,
     rimColor: 0x7a96ff,
@@ -205,45 +214,138 @@ export function bakeSkyEnvMap(renderer, skyMesh) {
   return envRT;
 }
 
-/* ---------- Building Shader Injection: Smooth Ground AO + Height Light Gradation + Sunset Rim ---------- */
-function injectBuildingPBR(mat, bldUniforms) {
+/* ---------- Building Shader Injection: 3D Parallax Interior Mapping + Ground AO + Sunset Rim ---------- */
+function injectBuildingPBR(mat, bldUniforms, winCols, winRows, isShop = false) {
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, bldUniforms);
+    shader.uniforms.uWinCols = { value: winCols };
+    shader.uniforms.uWinRows = { value: winRows };
+    shader.uniforms.uIsShop = { value: isShop ? 1.0 : 0.0 };
+
     shader.vertexShader =
-      `varying vec3 vBWorldPos;\nvarying vec3 vBWorldNorm;\n` +
+      `varying vec3 vBWorldPos;
+       varying vec3 vBWorldNorm;
+       varying vec2 vIntUv;\n` +
       shader.vertexShader.replace(
         '#include <worldpos_vertex>',
         `#include <worldpos_vertex>
          vBWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
-         vBWorldNorm = normalize(mat3(modelMatrix) * objectNormal);`
+         vBWorldNorm = normalize(mat3(modelMatrix) * objectNormal);
+         vIntUv = uv;`
       );
+
     shader.fragmentShader =
       `uniform vec3 uSunDirW;
        uniform vec3 uRimCol;
        uniform float uRimStr;
        uniform float uAOOn;
+       uniform float uInteriorOn;
+       uniform float uWinGlow;
+       uniform float uWinCols;
+       uniform float uWinRows;
+       uniform float uIsShop;
        varying vec3 vBWorldPos;
-       varying vec3 vBWorldNorm;\n` +
-      shader.fragmentShader.replace(
-        '#include <dithering_fragment>',
-        `// Smooth ground-contact AO + damp base darkening + sunlit upper-story warmth
-         float gAO = mix(0.56, 1.0, smoothstep(0.0, 3.2, vBWorldPos.y));
-         float hGrad = mix(0.90, 1.08, smoothstep(0.0, 16.0, vBWorldPos.y));
-         gl_FragColor.rgb *= mix(1.0, gAO * hGrad, uAOOn);
+       varying vec3 vBWorldNorm;
+       varying vec2 vIntUv;
 
-         // Soft Makoto Shinkai warm golden rim on sunlit silhouettes
-         vec3 viewDirW = normalize(cameraPosition - vBWorldPos);
-         float fres = pow(1.0 - max(dot(normalize(vBWorldNorm), viewDirW), 0.0), 2.8);
-         float sunSide = smoothstep(-0.15, 0.75, dot(normalize(vBWorldNorm), normalize(uSunDirW)));
-         gl_FragColor.rgb += uRimCol * fres * sunSide * uRimStr * smoothstep(1.2, 7.0, vBWorldPos.y);
-         #include <dithering_fragment>`
-      );
+       float imHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+
+       // Analytical Ray-Box 3D Parallax Interior Mapping (Spider-Man / AAA city technique!)
+       vec3 evalParallaxRoom(vec2 uv, vec3 wPos, vec3 wNorm) {
+         vec3 N = normalize(wNorm);
+         vec3 T = normalize(vec3(N.z, 0.0, -N.x));
+         vec3 B = vec3(0.0, 1.0, 0.0);
+         vec3 V = normalize(wPos - cameraPosition);
+
+         // Ray in room-local space (+Z goes INTO the room)
+         vec3 ray = vec3(dot(V, T), dot(V, B), max(0.06, -dot(V, N)));
+
+         vec2 grid = vec2(uWinCols, uWinRows);
+         vec2 cellId = floor(uv * grid) + floor(wPos.xz * 0.08);
+         vec2 cellUv = fract(uv * grid);
+         // Remap inner pane to [-1, 1] room aperture
+         vec2 p = clamp((cellUv - 0.5) * 2.25, vec2(-0.98), vec2(0.98));
+
+         float depth = uIsShop > 0.5 ? 1.85 : 1.45;
+         float tx = (ray.x > 0.0 ? (1.0 - p.x) : (-1.0 - p.x)) / (abs(ray.x) > 1e-4 ? ray.x : 1e-4);
+         float ty = (ray.y > 0.0 ? (1.0 - p.y) : (-1.0 - p.y)) / (abs(ray.y) > 1e-4 ? ray.y : 1e-4);
+         float tz = depth / ray.z;
+
+         float tMin = min(min(tx, ty), tz);
+         vec3 hit = vec3(p, 0.0) + ray * tMin;
+
+         float seed = imHash(cellId);
+         float lit = uIsShop > 0.5 ? 1.0 : step(0.58, seed);
+
+         // Room color palette varies subtly per apartment/shop
+         vec3 wallTint = mix(vec3(0.88, 0.82, 0.72), vec3(0.80, 0.85, 0.88), fract(seed * 7.3));
+         vec3 floorCol = vec3(0.36, 0.24, 0.18);
+         vec3 ceilCol  = vec3(0.92, 0.88, 0.82);
+
+         vec3 roomCol;
+         float depthAO = mix(1.0, 0.45, clamp(hit.z / depth, 0.0, 1.0));
+
+         if (tMin == tz) {
+           // Back wall: vertical lamp falloff + subtle furniture / bookshelf / poster silhouette
+           vec2 bw = hit.xy * 0.5 + 0.5;
+           float shelf = step(bw.y, 0.34 + 0.14 * sin(bw.x * 12.0 + seed * 20.0));
+           float poster = step(0.52, bw.y) * step(bw.y, 0.80) * step(0.32, bw.x) * step(bw.x, 0.68);
+           roomCol = wallTint * mix(1.0, 0.42, shelf * 0.7) * mix(1.0, 0.75, poster * step(0.5, fract(seed * 13.0)));
+           roomCol *= (0.65 + 0.55 * bw.y);
+         } else if (tMin == ty) {
+           if (ray.y > 0.0) {
+             // Ceiling with glowing Japanese square ceiling lamp (シーリングライト)!
+             vec2 cu = vec2(hit.x * 0.5 + 0.5, hit.z / depth);
+             float lamp = smoothstep(0.28, 0.12, length((cu - vec2(0.5, 0.48)) * vec2(1.0, 1.3)));
+             roomCol = mix(ceilCol * 0.72, vec3(2.4, 2.05, 1.45), lamp * lit);
+           } else {
+             // Hardwood / tatami floor with subtle warm pool under lamp
+             float pool = smoothstep(0.65, 0.05, length(vec2(hit.x, hit.z - depth * 0.48)));
+             roomCol = floorCol * (0.65 + 0.75 * pool * lit);
+           }
+         } else {
+           // Left / right side walls
+           float hShade = 0.55 + 0.45 * (hit.y * 0.5 + 0.5);
+           roomCol = wallTint * 0.80 * hShade;
+         }
+
+         roomCol *= depthAO;
+         // Lit rooms glow warmly; unlit rooms stay deep moody twilight interior
+         vec3 litColor = roomCol * vec3(1.25, 0.92, 0.62) * (0.45 + uWinGlow * 0.62);
+         vec3 darkColor = roomCol * vec3(0.14, 0.16, 0.26);
+         return mix(darkColor, litColor, lit);
+       }\n` +
+      shader.fragmentShader
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+           // Glass pixels have roughnessMap < 0.16 -> inject true 3D parallax interior depth!
+           if (uInteriorOn > 0.5 && roughnessFactor < 0.16) {
+             vec3 room = evalParallaxRoom(vIntUv, vBWorldPos, vBWorldNorm);
+             vec3 vDirI = normalize(cameraPosition - vBWorldPos);
+             float glassFres = pow(1.0 - max(dot(normalize(vBWorldNorm), vDirI), 0.0), 3.0);
+             // Straight-on looks deep into 3D parallax room; grazing angles reflect sunset sky!
+             totalEmissiveRadiance = mix(totalEmissiveRadiance * 0.35 + room, totalEmissiveRadiance * 0.25, glassFres * 0.78);
+           }`
+        )
+        .replace(
+          '#include <dithering_fragment>',
+          `float gAO = mix(0.56, 1.0, smoothstep(0.0, 3.2, vBWorldPos.y));
+           float hGrad = mix(0.90, 1.08, smoothstep(0.0, 16.0, vBWorldPos.y));
+           gl_FragColor.rgb *= mix(1.0, gAO * hGrad, uAOOn);
+
+           vec3 viewDirW = normalize(cameraPosition - vBWorldPos);
+           float fres = pow(1.0 - max(dot(normalize(vBWorldNorm), viewDirW), 0.0), 2.8);
+           float sunSide = smoothstep(-0.15, 0.75, dot(normalize(vBWorldNorm), normalize(uSunDirW)));
+           gl_FragColor.rgb += uRimCol * fres * sunSide * uRimStr * smoothstep(1.2, 7.0, vBWorldPos.y);
+           #include <dithering_fragment>`
+        );
   };
-  mat.customProgramCacheKey = () => 'shimokita-bld-pbr-v3';
+  mat.customProgramCacheKey = () => `shimokita-bld-im-v4-${winCols}-${winRows}-${isShop ? 1 : 0}`;
   return mat;
 }
 
-/* ---------- Organic Multi-Scale Wet Road & Sidewalk Shader (NO Rectangular Mirror!) ---------- */
+/* ---------- Organic Multi-Scale Wet Surface + Concentric Raindrop Ripples + 5-Tap Blur ---------- */
 function createWetSurfaceMaterial(baseHex, pbrTex, roadUniforms, opts) {
   const { keySuffix, isSidewalk = false, baseRough = 0.82 } = opts;
   const mat = new THREE.MeshStandardMaterial({
@@ -284,6 +386,7 @@ function createWetSurfaceMaterial(baseHex, pbrTex, roadUniforms, opts) {
        varying float vRoadEdge;
 
        float shHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+       vec2 shHash2(vec2 p) { return vec2(shHash(p), shHash(p + vec2(37.2, 17.9))); }
        float shNoise(vec2 p) {
          vec2 i = floor(p), f = fract(p);
          f = f * f * (3.0 - 2.0 * f);
@@ -295,65 +398,75 @@ function createWetSurfaceMaterial(baseHex, pbrTex, roadUniforms, opts) {
        }
        float shFbm(vec2 p) {
          return shNoise(p) * 0.52 + shNoise(p * 2.13 + 3.1) * 0.28 + shNoise(p * 4.37 + 7.4) * 0.14 + shNoise(p * 8.9 + 1.2) * 0.06;
+       }
+
+       // Expanding concentric post-rain waterdrop ripples in puddles!
+       vec2 rainRippleGrad(vec2 wp, float t) {
+         vec2 g = vec2(0.0);
+         for (int layer = 0; layer < 2; layer++) {
+           vec2 p = wp * (layer == 0 ? 0.55 : 0.92) + vec2(float(layer) * 11.7);
+           vec2 id = floor(p);
+           vec2 f = fract(p) - 0.5;
+           vec2 rnd = shHash2(id);
+           float age = fract(t * (0.28 + rnd.x * 0.22) + rnd.y);
+           // Only ~40% of cells actively dropping at any moment (gentle post-shower feel)
+           float isOn = step(0.55, shHash(id + floor(t * 0.28 + rnd.y)));
+           vec2 d = f - (rnd - 0.5) * 0.55;
+           float dist = length(d);
+           float ringR = age * 0.48;
+           float ring = sin((dist - ringR) * 44.0) * exp(-abs(dist - ringR) * 18.0) * (1.0 - age) * isOn;
+           g += normalize(d + vec2(1e-4)) * ring;
+         }
+         return g;
        }\n` +
       shader.fragmentShader
         .replace(
           '#include <map_fragment>',
           `#include <map_fragment>
-           // Domain-warped organic multi-scale puddle field (breaks any straight/rectangular feel!)
            vec2 wp = vGWorld.xz * 0.062;
            vec2 warp = vec2(shFbm(wp + vec2(1.7, 9.2)), shFbm(wp + vec2(8.3, 2.8))) - 0.5;
            float pN = shFbm(wp * 1.25 + warp * 0.85);
            float microGrain = shNoise(vGWorld.xz * 5.8);
 
-           // On roads: curb gutter AO darkening near edges + organic pooling along low spots
            float edgeFade = uIsSidewalk > 0.5 ? 1.0 : smoothstep(0.0, 0.22, vRoadEdge);
            float gutterAO = uIsSidewalk > 0.5 ? 1.0 : mix(0.62, 1.0, smoothstep(0.0, 0.18, vRoadEdge));
-           // Slight preference for puddles near road gutters (0.18..0.55), drier high crown in center
            float crownBias = uIsSidewalk > 0.5 ? 0.08 : (smoothstep(0.55, 1.0, vRoadEdge) * 0.09);
 
-           // Irregular organic puddle mask (~28% puddles on road, ~10% subtle puddles on sidewalk)
            float thresh = (uIsSidewalk > 0.5 ? 0.34 : 0.44) - crownBias;
            float gPuddle = smoothstep(thresh + 0.07, thresh - 0.06, pN) * uWetness * edgeFade;
-           // Soft broad damp zone surrounding every puddle (smooth optical transition!)
            float gDamp = smoothstep(thresh + 0.28, thresh - 0.04, pN) * uWetness;
 
-           // Subtle tire-wear / grime variation + gutter darkening
            diffuseColor.rgb *= gutterAO;
            diffuseColor.rgb *= mix(1.0, 0.54, gPuddle * 0.85 + gDamp * 0.42);`
         )
         .replace(
           '#include <roughnessmap_fragment>',
-          `// Smooth gradation: dry matte (0.82) -> grainy damp (0.38..0.52) -> smooth water puddle (0.06)
-           float dampRough = mix(roughness, 0.38 + microGrain * 0.16, gDamp);
+          `float dampRough = mix(roughness, 0.38 + microGrain * 0.16, gDamp);
            float roughnessFactor = mix(dampRough, 0.055, gPuddle);`
         )
         .replace(
           '#include <lights_fragment_end>',
           `#include <lights_fragment_end>
-           // 5-Tap Roughness-Blurred Real-Time Planar Reflection!
-           // Crisp mirror ONLY inside organic puddles; soft grainy diffused sheen on damp asphalt & sidewalk!
            if (uReflOn > 0.5 && uWetness > 0.05 && (gPuddle > 0.01 || gDamp > 0.05)) {
              vec4 rProj = uReflMatrix * vec4(vGWorld, 1.0);
              vec2 rUv = rProj.xy / max(rProj.w, 0.0001);
 
-             // Subtle water ripples inside puddles; asphalt grain scatter outside puddles
-             vec2 rip = vec2(
-               sin(vGWorld.x * 2.6 + uTime * 1.5) * 0.0016,
-               cos(vGWorld.z * 2.4 - uTime * 1.2) * 0.0016
+             // Concentric raindrop ripples + subtle breeze shimmer inside puddles
+             vec2 dropRip = rainRippleGrad(vGWorld.xz, uTime) * 0.0065 * gPuddle;
+             vec2 breezeRip = vec2(
+               sin(vGWorld.x * 2.4 + uTime * 1.4) * 0.0012,
+               cos(vGWorld.z * 2.2 - uTime * 1.1) * 0.0012
              ) * gPuddle;
              vec2 grainJitter = (vec2(microGrain, shNoise(vGWorld.xz * 6.3 + 4.0)) - 0.5) * 0.014 * (1.0 - gPuddle);
 
-             // Blur radius scales smoothly with surface roughness!
              float blurR = mix(0.0022, 0.024, clamp((roughnessFactor - 0.05) * 1.8, 0.0, 1.0));
-             vec2 cUv = clamp(rUv + rip + grainJitter, vec2(0.004), vec2(0.996));
+             vec2 cUv = clamp(rUv + dropRip + breezeRip + grainJitter, vec2(0.004), vec2(0.996));
              vec3 reflCol = texture2D(uRefl, cUv).rgb * 0.36;
              reflCol += texture2D(uRefl, clamp(cUv + vec2( blurR,  blurR * 0.6), vec2(0.004), vec2(0.996))).rgb * 0.16;
              reflCol += texture2D(uRefl, clamp(cUv + vec2(-blurR,  blurR * 0.6), vec2(0.004), vec2(0.996))).rgb * 0.16;
              reflCol += texture2D(uRefl, clamp(cUv + vec2( blurR * 0.6, -blurR), vec2(0.004), vec2(0.996))).rgb * 0.16;
              reflCol += texture2D(uRefl, clamp(cUv + vec2(-blurR * 0.6, -blurR), vec2(0.004), vec2(0.996))).rgb * 0.16;
 
-             // Physically plausible Fresnel + smooth distance fade (never harsh mirror right at your feet!)
              vec3 vDir = normalize(cameraPosition - vGWorld);
              float fresnel = 0.08 + 0.92 * pow(1.0 - max(vDir.y, 0.0), 3.6);
              float puddleRefl = gPuddle * 0.86;
@@ -362,14 +475,81 @@ function createWetSurfaceMaterial(baseHex, pbrTex, roadUniforms, opts) {
              reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, reflCol, reflMix);
            }
 
-           // Soft sunset grazing specular sheen across damp asphalt & puddles
            vec3 vDir2 = normalize(cameraPosition - vGWorld);
            vec3 halfV = normalize(normalize(uSunDirW) + vDir2);
            float sunGlint = pow(max(halfV.y, 0.0), mix(14.0, 80.0, gPuddle));
            reflectedLight.directSpecular += uSunColW * sunGlint * (gDamp * 0.14 + gPuddle * 0.55) * uWetness;`
         );
   };
-  mat.customProgramCacheKey = () => `shimokita-wet-v3-${keySuffix}`;
+  mat.customProgramCacheKey = () => `shimokita-wet-v4-${keySuffix}`;
+  return mat;
+}
+
+/* ---------- Anime Backlit Leaf Canopy Material (Subsurface Golden Glow + GPU Wind Sway!) ---------- */
+function createAnimeFoliageMaterial(envUniforms) {
+  const leafTex = generateAnimeLeafClusterTexture();
+  const mat = new THREE.MeshStandardMaterial({
+    map: leafTex,
+    alphaTest: 0.42,
+    side: THREE.DoubleSide,
+    roughness: 0.78,
+    metalness: 0.0,
+  });
+
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, envUniforms);
+    shader.vertexShader =
+      `uniform float uTime;
+       varying vec3 vLeafWorld;\n` +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+         vec4 wpInst = modelMatrix * vec4(transformed, 1.0);
+         #ifdef USE_INSTANCING
+           wpInst = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+         #endif
+         float sway = sin(uTime * 1.9 + wpInst.x * 0.55 + wpInst.z * 0.45) * 0.09;
+         transformed.x += sway * (uv.y - 0.2);
+         transformed.z += cos(uTime * 1.5 + wpInst.z * 0.6) * 0.06 * (uv.y - 0.2);`
+      ).replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+         vLeafWorld = worldPosition.xyz;`
+      );
+
+    shader.fragmentShader =
+      `uniform vec3 uSunDirW;
+       uniform vec3 uSunColW;
+       varying vec3 vLeafWorld;\n` +
+      shader.fragmentShader.replace(
+        '#include <dithering_fragment>',
+        `// Makoto Shinkai translucent sunset backlight through tree leaves!
+         vec3 vToCam = normalize(cameraPosition - vLeafWorld);
+         float backLit = pow(max(dot(-vToCam, normalize(uSunDirW)), 0.0), 2.4);
+         float crownLift = smoothstep(1.8, 4.4, vLeafWorld.y);
+         gl_FragColor.rgb += uSunColW * vec3(0.55, 0.75, 0.25) * (backLit * 0.75 + crownLift * 0.14);
+         #include <dithering_fragment>`
+      );
+  };
+  mat.customProgramCacheKey = () => 'shimokita-foliage-v4';
+  return mat;
+}
+
+/* ---------- Swaying Japanese Noren Curtain Wind Injection ---------- */
+function injectNorenWind(mat, envUniforms, idx) {
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, envUniforms);
+    shader.vertexShader =
+      `uniform float uTime;\n` +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+         // Top hem (uv.y = 1) pinned to rod; bottom hem (uv.y = 0) sways gently in evening breeze!
+         float hang = 1.0 - uv.y;
+         transformed.z += sin(uTime * 2.2 + position.x * 3.0 + ${idx.toFixed(1)}) * 0.075 * hang * hang;`
+      );
+  };
+  mat.customProgramCacheKey = () => `shimokita-noren-v4-${idx}`;
   return mat;
 }
 
@@ -380,6 +560,8 @@ export function createMaterialLibrary(mood, planarTarget, planarMatrix) {
     uRimCol: { value: new THREE.Color(mood.rimColor) },
     uRimStr: { value: mood.rimStrength },
     uAOOn: { value: 1.0 },
+    uInteriorOn: { value: 1.0 },
+    uWinGlow: { value: mood.windowGlow },
   };
 
   const roadUniforms = {
@@ -409,12 +591,12 @@ export function createMaterialLibrary(mood, planarTarget, planarMatrix) {
       emissiveIntensity: mood.windowGlow,
       envMapIntensity: 1.35,
     });
-    injectBuildingPBR(mat, bldUniforms);
+    injectBuildingPBR(mat, bldUniforms, cfg.cols, 4, false);
     facades[key] = mat;
     litMaterials.push(mat);
   }
 
-  // Detailed 1F Japanese Storefront PBR
+  // Detailed 1F Japanese Storefront PBR with 3D Parallax Interior Mapping!
   const sfPBR = generateShopfrontPBR();
   const shopfrontMat = new THREE.MeshStandardMaterial({
     map: sfPBR.map,
@@ -425,10 +607,10 @@ export function createMaterialLibrary(mood, planarTarget, planarMatrix) {
     metalness: 0.12,
     emissive: new THREE.Color(0xffbd6b),
     emissiveMap: sfPBR.emissiveMap,
-    emissiveIntensity: mood.windowGlow * 1.45,
+    emissiveIntensity: mood.windowGlow * 1.35,
     envMapIntensity: 1.4,
   });
-  injectBuildingPBR(shopfrontMat, bldUniforms);
+  injectBuildingPBR(shopfrontMat, bldUniforms, 2, 1, true);
   litMaterials.push(shopfrontMat);
 
   // Roofs
@@ -453,7 +635,7 @@ export function createMaterialLibrary(mood, planarTarget, planarMatrix) {
     opacity: 0.34,
   });
 
-  // Seamless Wet Road & Wet-Sheen Sidewalk Materials
+  // Seamless Wet Road & Sidewalk Materials
   const asphaltPBR = generateAsphaltPBR();
   const sidewalkPBR = generateSidewalkPBR();
 
@@ -470,8 +652,15 @@ export function createMaterialLibrary(mood, planarTarget, planarMatrix) {
   const woodMat = new THREE.MeshStandardMaterial({ color: 0x7a543c, roughness: 0.82, metalness: 0.02 });
   const potMat = new THREE.MeshStandardMaterial({ color: 0x995843, roughness: 0.85, metalness: 0.02 });
   const mirrorGlassMat = new THREE.MeshStandardMaterial({ color: 0xdbe6ff, roughness: 0.06, metalness: 0.92, envMapIntensity: 1.8 });
+  const vinylUmbrellaMat = new THREE.MeshStandardMaterial({
+    color: 0xe6eef8,
+    transparent: true,
+    opacity: 0.52,
+    roughness: 0.14,
+    metalness: 0.08,
+    side: THREE.DoubleSide,
+  });
 
-  // HDR emissive streetlamp bulb & hanging red/warm izakaya lanterns (赤提灯)
   const lampBulbMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 2.0, 1.1), toneMapped: false });
   const lanternRedMat = new THREE.MeshStandardMaterial({
     color: 0xd93b2b,
@@ -487,14 +676,14 @@ export function createMaterialLibrary(mood, planarTarget, planarMatrix) {
   });
   litMaterials.push(lanternRedMat, lanternWarmMat);
 
-  // Richer 3-tone sunset-touched foliage
-  const foliageA = new THREE.MeshStandardMaterial({ color: 0x456e3f, roughness: 0.84 });
-  const foliageB = new THREE.MeshStandardMaterial({ color: 0x678a46, roughness: 0.80 });
-  const foliageC = new THREE.MeshStandardMaterial({ color: 0x8fa14b, roughness: 0.78 });
+  // Backlit Anime Leaf Canopy Material (replaces round blobs!) + shrub material
+  const foliageCardMat = createAnimeFoliageMaterial(roadUniforms);
+  const shrubMat = new THREE.MeshStandardMaterial({ color: 0x567d43, roughness: 0.82 });
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x573d33, roughness: 0.92 });
 
-  // Striped weathered canvas awnings!
+  // Striped weathered canvas awnings + swaying fabric Noren curtains!
   const awningMats = generateAwningMaterials();
+  const norenMats = generateNorenMaterials().map((m, i) => injectNorenWind(m, roadUniforms, i));
 
   // Vending machine
   const vendTex = createVendingTexture();
@@ -508,7 +697,6 @@ export function createMaterialLibrary(mood, planarTarget, planarMatrix) {
   });
   litMaterials.push(vendEmisMat);
 
-  // Soft radial contact shadow decal material
   const contactShadowMat = new THREE.MeshBasicMaterial({
     map: createContactShadowTexture(),
     transparent: true,
@@ -516,7 +704,6 @@ export function createMaterialLibrary(mood, planarTarget, planarMatrix) {
     opacity: 0.72,
   });
 
-  // Bicycle paint colors
   const bikeMats = [0x355c7d, 0xb84a39, 0x4b7758, 0xd4a346, 0xded9cf].map(
     (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.38, metalness: 0.55 })
   );
@@ -539,14 +726,15 @@ export function createMaterialLibrary(mood, planarTarget, planarMatrix) {
     woodMat,
     potMat,
     mirrorGlassMat,
+    vinylUmbrellaMat,
     lampBulbMat,
     lanternRedMat,
     lanternWarmMat,
-    foliageA,
-    foliageB,
-    foliageC,
+    foliageCardMat,
+    shrubMat,
     trunkMat,
     awningMats,
+    norenMats,
     vendEmisMat,
     contactShadowMat,
     bikeMats,

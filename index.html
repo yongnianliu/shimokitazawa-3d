@@ -68,14 +68,26 @@
     </div>
 
     <section class="group">
-      <h3>画面质感（可实时开关对比）</h3>
+      <h3>画面质感（v4 标杆管线 · 可实时对比）</h3>
       <div class="toggles">
+        <label class="toggle"><input type="checkbox" id="chk-interior" checked /><span>视差 3D 假室内（Interior Mapping）</span></label>
+        <label class="toggle"><input type="checkbox" id="chk-godrays" checked /><span>体积夕阳光束（God Rays）</span></label>
         <label class="toggle"><input type="checkbox" id="chk-bloom" checked /><span>HDR 电影泛光 + AgX 色调</span></label>
-        <label class="toggle"><input type="checkbox" id="chk-wet" checked /><span>雨后积水实时倒影（Planar）</span></label>
+        <label class="toggle"><input type="checkbox" id="chk-wet" checked /><span>雨后积水与雨滴涟漪倒影</span></label>
         <label class="toggle"><input type="checkbox" id="chk-ao" checked /><span>建筑底部接触 AO 与黄昏边缘光</span></label>
+        <label class="toggle"><input type="checkbox" id="chk-collide" checked /><span>街头漫游防穿墙碰撞</span></label>
         <label class="toggle"><input type="checkbox" id="chk-outlines" /><span>二次元墨线描边（可选）</span></label>
         <label class="toggle"><input type="checkbox" id="chk-poles" checked /><span>电线杆与下垂电线</span></label>
-        <label class="toggle"><input type="checkbox" id="chk-props" checked /><span>招牌 / 贩卖机 / 树木</span></label>
+        <label class="toggle"><input type="checkbox" id="chk-props" checked /><span>招牌 / 暖帘 / 透光树木</span></label>
+      </div>
+    </section>
+
+    <section class="group">
+      <h3>电影镜头焦段（拉长焦拍夕阳压缩感）</h3>
+      <div class="preset-grid" id="lens-bar" style="grid-template-columns: repeat(3, 1fr);">
+        <button class="preset-btn active" data-lens="35">35mm 广角</button>
+        <button class="preset-btn" data-lens="50">50mm 标准</button>
+        <button class="preset-btn" data-lens="85">85mm 长焦</button>
       </div>
     </section>
 

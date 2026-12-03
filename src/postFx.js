@@ -75,13 +75,14 @@ export function createHDRPipeline(renderer) {
     depthWrite: false,
   });
 
-  // 3. Final Composite: HDR Bloom + Anamorphic Sun Glow + AgX Filmic Tone Mapping + Anime Color Grade
+  // 3. Final Composite: HDR Bloom + Volumetric Sunset God Rays + AgX Filmic Tone Mapping + Anime Color Grade
   const compMat = new THREE.ShaderMaterial({
     uniforms: {
       tScene: { value: null },
       tBloom: { value: null },
-      uBloomStrength: { value: 0.42 },
-      uExposure: { value: 1.08 },
+      uBloomStrength: { value: 0.38 },
+      uGodRayStrength: { value: 0.32 },
+      uExposure: { value: 1.15 },
       uSunUv: { value: new THREE.Vector2(0.5, 0.5) },
       uSunVis: { value: 0.0 },
       uSunColor: { value: new THREE.Color(0xffb86c) },
@@ -92,6 +93,7 @@ export function createHDRPipeline(renderer) {
       uniform sampler2D tScene;
       uniform sampler2D tBloom;
       uniform float uBloomStrength;
+      uniform float uGodRayStrength;
       uniform float uExposure;
       uniform vec2 uSunUv;
       uniform float uSunVis;
@@ -124,7 +126,6 @@ export function createHDRPipeline(renderer) {
         col = (col - minEv) / (maxEv - minEv);
         col = agxCurve(col);
         col = AGX_OUT * col;
-        // AgX punchy look (adds cinema contrast & rich anime saturation)
         col = clamp(col, 0.0, 1.0);
         col = pow(col, vec3(1.12));
         return col;
@@ -135,17 +136,34 @@ export function createHDRPipeline(renderer) {
         vec3 bloom = texture2D(tBloom, vUv).rgb;
         vec3 col = hdr + bloom * uBloomStrength;
 
-        // Subtle Makoto Shinkai warm atmospheric sun-flare halo when facing sunset
+        // Volumetric Crepuscular Sunset God Rays + Atmospheric Lens Halo
         if (uSunVis > 0.01) {
           vec2 d = vUv - uSunUv;
           d.x *= uAspect;
           float r = length(d);
-          float halo = exp(-r * 3.8) * 0.28;
-          float streak = exp(-abs(d.y) * 32.0) * exp(-abs(d.x) * 2.4) * 0.18;
+
+          // 12-tap radial light scattering from bright sky gaps around silhouetted buildings!
+          if (uGodRayStrength > 0.01) {
+            vec2 deltaUv = (vUv - clamp(uSunUv, vec2(-0.35), vec2(1.35))) * (0.76 / 12.0);
+            vec2 sampleUv = vUv;
+            vec3 rays = vec3(0.0);
+            float illumDecay = 1.0;
+            for (int i = 0; i < 12; i++) {
+              sampleUv -= deltaUv;
+              vec3 s = texture2D(tBloom, clamp(sampleUv, vec2(0.002), vec2(0.998))).rgb;
+              rays += s * illumDecay * 0.11;
+              illumDecay *= 0.87;
+            }
+            float radialMask = exp(-r * 1.45);
+            col += rays * uSunColor * uGodRayStrength * uSunVis * radialMask;
+          }
+
+          float halo = exp(-r * 3.8) * 0.24;
+          float streak = exp(-abs(d.y) * 32.0) * exp(-abs(d.x) * 2.4) * 0.16;
           col += uSunColor * (halo + streak) * uSunVis;
         }
 
-        // AgX Filmic Tone Mapping (already in sRGB space — no double gamma!)
+        // AgX Filmic Tone Mapping (display-ready sRGB)
         col = agxToneMapSRGB(col * uExposure);
 
         // Makoto Shinkai anime color grading (rich golden highlights, cool luminous plum shadows)
@@ -154,7 +172,6 @@ export function createHDRPipeline(renderer) {
         vec3 highTint = vec3(1.06, 1.00, 0.94);
         col *= mix(shadowTint, highTint, smoothstep(0.14, 0.76, lum));
 
-        // Cinema saturation punch
         float lum2 = dot(col, vec3(0.2126, 0.7152, 0.0722));
         col = mix(vec3(lum2), col, 1.24);
 
@@ -191,7 +208,7 @@ export function createHDRPipeline(renderer) {
   const camDir = new THREE.Vector3();
 
   function render(scene, camera, sunDir, opts) {
-    const { bloomEnabled, bloomStrength, exposure, sunColor } = opts;
+    const { bloomEnabled, bloomStrength, godRayStrength = 0.32, exposure, sunColor } = opts;
 
     if (!bloomEnabled) {
       renderer.setRenderTarget(null);
@@ -227,22 +244,23 @@ export function createHDRPipeline(renderer) {
       renderer.render(quadScene, orthoCam);
     }
 
-    // Project sun direction to screen UV for sunset lens halo
+    // Project sun direction to screen UV for God Rays & lens halo
     camera.getWorldDirection(camDir);
     const facingSun = camDir.dot(sunDir);
-    if (facingSun > 0.15) {
+    if (facingSun > 0.12) {
       sunWorld.copy(camera.position).addScaledVector(sunDir, 300).project(camera);
       compMat.uniforms.uSunUv.value.set(sunWorld.x * 0.5 + 0.5, sunWorld.y * 0.5 + 0.5);
-      compMat.uniforms.uSunVis.value = THREE.MathUtils.smoothstep(facingSun, 0.15, 0.78);
+      compMat.uniforms.uSunVis.value = THREE.MathUtils.smoothstep(facingSun, 0.12, 0.72);
     } else {
       compMat.uniforms.uSunVis.value = 0;
     }
 
-    // Pass 5: Composite + AgX Tone Mapping to screen
+    // Pass 5: Composite + Volumetric God Rays + AgX Tone Mapping
     quadMesh.material = compMat;
     compMat.uniforms.tScene.value = sceneRT.texture;
     compMat.uniforms.tBloom.value = bloomA.texture;
     compMat.uniforms.uBloomStrength.value = bloomStrength;
+    compMat.uniforms.uGodRayStrength.value = godRayStrength;
     compMat.uniforms.uExposure.value = exposure;
     compMat.uniforms.uSunColor.value.setHex(sunColor);
 

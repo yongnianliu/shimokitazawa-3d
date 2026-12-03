@@ -606,3 +606,107 @@ export function createContactShadowTexture() {
   g.fillRect(0, 0, 64, 64);
   return new THREE.CanvasTexture(c);
 }
+
+/* ---------- Painterly Makoto Shinkai Anime Leaf Cluster Texture (Alpha Cutout) ---------- */
+export function generateAnimeLeafClusterTexture() {
+  const W = 256, H = 256;
+  const c = document.createElement('canvas');
+  c.width = c.height = W;
+  const g = c.getContext('2d');
+  const rnd = seededRng(777);
+
+  g.clearRect(0, 0, W, H);
+
+  // Paint ~58 overlapping organic anime leaf strokes: darker inside, warm golden-green outer rims
+  const leafPalette = ['#315232', '#3f6939', '#4f7d3e', '#659445', '#82ab4d', '#9fbf58'];
+  for (let i = 0; i < 62; i++) {
+    const a = rnd() * Math.PI * 2;
+    const r = Math.pow(rnd(), 0.65) * 84;
+    const x = W * 0.5 + Math.cos(a) * r;
+    const y = H * 0.5 + Math.sin(a) * r;
+    const distNorm = Math.min(1, r / 86);
+    const rx = 18 + rnd() * 20;
+    const ry = 10 + rnd() * 11;
+    const rot = a + (rnd() - 0.5) * 1.2;
+
+    // Outer & upper leaves brighter/warmer for painterly sunset volume
+    const brightBias = distNorm * 0.55 + (1.0 - y / H) * 0.45;
+    const idx = Math.min(leafPalette.length - 1, Math.floor(brightBias * leafPalette.length));
+    g.save();
+    g.translate(x, y);
+    g.rotate(rot);
+    g.fillStyle = leafPalette[idx];
+    g.beginPath();
+    g.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    g.fill();
+
+    // Crisp little leaf vein highlight on outer leaves
+    if (idx >= 3 && rnd() < 0.65) {
+      g.fillStyle = 'rgba(235, 245, 160, 0.25)';
+      g.beginPath();
+      g.ellipse(rx * 0.2, -ry * 0.2, rx * 0.45, ry * 0.35, 0, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/* ---------- Japanese Split Noren Fabric Curtain Textures ---------- */
+export function generateNorenMaterials() {
+  const configs = [
+    { bg: '#213354', text: '珈琲', accent: '#f7ead2' },
+    { bg: '#8f2d2b', text: '酒処', accent: '#fff2d9' },
+    { bg: '#305448', text: '喫茶', accent: '#f5e8ce' },
+    { bg: '#473352', text: '古着', accent: '#f7e4c8' },
+  ];
+
+  return configs.map(({ bg, text, accent }) => {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 128;
+    const g = c.getContext('2d');
+    g.clearRect(0, 0, 256, 128);
+
+    // 3 split cloth panels with vertical slits
+    const panels = 3;
+    const pw = 256 / panels;
+    for (let i = 0; i < panels; i++) {
+      g.fillStyle = bg;
+      g.fillRect(i * pw + 4, 0, pw - 8, 120);
+      // Subtle linen fabric grain
+      g.fillStyle = 'rgba(255,240,220,0.06)';
+      for (let y = 0; y < 120; y += 6) g.fillRect(i * pw + 4, y, pw - 8, 2);
+      // Top rod hem
+      g.fillStyle = 'rgba(0,0,0,0.28)';
+      g.fillRect(i * pw + 4, 0, pw - 8, 10);
+    }
+
+    // Center crest / Kanji stamp
+    g.strokeStyle = accent;
+    g.lineWidth = 3;
+    g.beginPath();
+    g.arc(128, 64, 28, 0, Math.PI * 2);
+    g.stroke();
+    g.fillStyle = accent;
+    g.font = '700 22px "Zen Kaku Gothic New", "Noto Sans JP", sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(text, 128, 65);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return new THREE.MeshStandardMaterial({
+      map: tex,
+      alphaTest: 0.4,
+      side: THREE.DoubleSide,
+      roughness: 0.88,
+      metalness: 0.0,
+    });
+  });
+}
+
