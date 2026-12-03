@@ -138,27 +138,27 @@ const CAM_PRESETS = {
 
 const GLB_CAM_PRESETS = {
   overview: {
-    pos: new THREE.Vector3(14, 36, 68),
-    target: new THREE.Vector3(0, 5, -6),
+    pos: new THREE.Vector3(8.5, 11.5, 14.5),
+    target: new THREE.Vector3(0.0, 2.6, -1.5),
     fov: 48,
     walk: false,
   },
   shotengai: {
-    pos: new THREE.Vector3(-0.6, 1.78, 34.0),
-    target: new THREE.Vector3(0.4, 4.6, -18.0),
-    fov: 54,
+    pos: new THREE.Vector3(0.0, 1.55, 7.2),
+    target: new THREE.Vector3(-0.2, 2.15, -6.0),
+    fov: 52,
     walk: true,
   },
   viaduct: {
-    pos: new THREE.Vector3(1.6, 1.85, 2.5),
-    target: new THREE.Vector3(-2.2, 7.2, -22.0),
-    fov: 55,
+    pos: new THREE.Vector3(-0.15, 1.52, -2.2),
+    target: new THREE.Vector3(0.45, 1.85, 7.5),
+    fov: 54,
     walk: true,
   },
   alley: {
-    pos: new THREE.Vector3(30.2, 1.72, 6.0),
-    target: new THREE.Vector3(-2.0, 3.6, 5.9),
-    fov: 56,
+    pos: new THREE.Vector3(-0.25, 1.52, 2.4),
+    target: new THREE.Vector3(0.1, 2.35, -8.0),
+    fov: 54,
     walk: true,
   },
 };
@@ -190,19 +190,20 @@ function applyMood(key) {
   currentMood = MOODS[key];
   const m = currentMood;
 
+  const isGlb = Boolean(customGlbRoot);
   sunLight.position.copy(m.sunDir).multiplyScalar(170);
   sunLight.color.setHex(m.sunColor);
-  sunLight.intensity = m.sunIntensity;
+  sunLight.intensity = isGlb ? m.sunIntensity * 0.70 : m.sunIntensity;
 
   hemiLight.color.setHex(m.hemiSky);
   hemiLight.groundColor.setHex(m.hemiGround);
-  hemiLight.intensity = m.hemiIntensity;
+  hemiLight.intensity = isGlb ? m.hemiIntensity * 0.42 : m.hemiIntensity;
 
   fillLight.color.setHex(m.fillColor);
-  fillLight.intensity = m.fillIntensity;
+  fillLight.intensity = isGlb ? m.fillIntensity * 0.32 : m.fillIntensity;
 
   scene.fog.color.setHex(m.fogColor);
-  scene.fog.density = m.fogDensity;
+  scene.fog.density = isGlb ? m.fogDensity * 0.85 : m.fogDensity;
 
   sky.uniforms.uTop.value.setHex(m.skyTop);
   sky.uniforms.uMid.value.setHex(m.skyMid);
@@ -544,8 +545,6 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
     }
 
     const root = gltf.scene;
-    const outlinesGroup = new THREE.Group();
-    const enhancedMats = new Set();
     let meshCount = 0;
 
     root.traverse((o) => {
@@ -557,89 +556,64 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
       const n = (o.name || '').toLowerCase();
       const matName = (o.material?.name || '').toLowerCase();
 
-      // 1. Bridge GLB roads & wet plaza ground -> Plan 1 real-time planar wet reflection + raindrop ripples!
-      if (n.includes('roads_plateau') || matName.includes('road_wet')) {
-        ensureRoadEdgeAttr(o.geometry, 0.85);
-        o.material = libs.roadMat;
-        o.castShadow = false;
-        customGlbWetMeshes.push(o);
-        return;
-      }
-      if (n.includes('ground_base') || n.includes('sidewalks_plateau') || matName.includes('ground_wet') || matName.includes('sidewalk')) {
-        ensureRoadEdgeAttr(o.geometry, 1.0);
-        // Normalize UVs to [0,1] across 520m so libs.groundMat repeat(60,60) renders crisp 1m sidewalk tiles!
-        const pos = o.geometry.attributes.position;
-        const uvArr = new Float32Array(pos.count * 2);
-        for (let i = 0; i < pos.count; i++) {
-          uvArr[i * 2] = (pos.getX(i) + 260) / 520;
-          uvArr[i * 2 + 1] = (pos.getZ(i) + 260) / 520;
-        }
-        o.geometry.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
-        o.material = libs.groundMat;
-        o.castShadow = false;
-        customGlbWetMeshes.push(o);
-        return;
-      }
-
-      // 2. Bridge GLB skyline -> live mood-synced twilight silhouette material
+      // Sync outer real PLATEAU Tokyo skyline to live twilight moods
       if (n.includes('skyline') || matName.includes('skyline')) {
         o.material = libs.skylineMat;
+        o.castShadow = false;
         return;
       }
 
-      // 3. Bridge GLB upper-floor facades -> Plan 1 3D Parallax Interior Mapping (3x3 bays) + Sunset Rim!
-      //    Keep photo-realistic AI ground storefronts (Mat_PhotoShop_*) untouched so real clothes/cafe interiors stay razor-sharp!
+      // Preserve 100% of the artist's photorealistic PBR materials & asphalt road (no coarse canvas overwrite!)
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       for (const m of mats) {
-        if (!m || enhancedMats.has(m)) continue;
+        if (!m) continue;
         const mn = (m.name || '').toLowerCase();
-        if (mn.includes('facade_')) {
-          m.envMapIntensity = 1.4;
-          injectBuildingPBR(m, libs.bldUniforms, 3, 3, false);
-          m.needsUpdate = true;
-          enhancedMats.add(m);
-        } else if (mn.includes('photoshop_')) {
-          m.envMapIntensity = 1.25;
-          enhancedMats.add(m);
+        if (n.includes('ground') || n === 'object_290' || mn.includes('ground')) {
+          m.envMapIntensity = 1.65;
+          o.castShadow = false;
+        } else {
+          m.envMapIntensity = 0.85;
         }
-      }
-
-      // 4. Subtle anime ink outlines on Core buildings & Keio Viaduct (toggleable via UI)
-      if (n.includes('buildings_core') || n.includes('viaduct')) {
-        const edges = new THREE.EdgesGeometry(o.geometry, 34);
-        const lines = new THREE.LineSegments(edges, libs.outlineMat);
-        lines.position.copy(o.position);
-        lines.quaternion.copy(o.quaternion);
-        lines.scale.copy(o.scale);
-        outlinesGroup.add(lines);
       }
     });
 
-    outlinesGroup.visible = ui.chkOutlines.checked;
-    root.add(outlinesGroup);
-    customGlbOutlines = outlinesGroup;
+    // Real warm & neon bounce point lights tucked inside the 1:1 Tokyo alleyway!
+    const alleyLights = [
+      { pos: [1.0, 1.45, 6.5],   col: 0xffe4c4, int: 6.5, dist: 9.0 },  // Glowing red/blue vending machines
+      { pos: [0.0, 2.95, 2.2],   col: 0xffb866, int: 7.5, dist: 11.0 }, // Mid-alley hanging string lamp
+      { pos: [0.55, 2.45, -1.5], col: 0xff7848, int: 6.5, dist: 10.0 }, // Red paper lantern + Bar Flower
+      { pos: [-0.2, 2.30, -5.2], col: 0xffc878, int: 7.0, dist: 10.0 }, // Far bend Jazz Bar glow
+    ];
+    for (const cfg of alleyLights) {
+      const pl = new THREE.PointLight(cfg.col, cfg.int, cfg.dist, 1.8);
+      pl.position.set(...cfg.pos);
+      root.add(pl);
+    }
 
-    // Auto-frame camera nicely to the loaded GLB bounds
+    // Auto-frame & rest cleanly on y = 0
     const box = new THREE.Box3().setFromObject(root);
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
-    // Shift horizontally to origin and rest bottom on y = 0 if needed
     root.position.set(-center.x, -box.min.y, -center.z);
     scene.add(root);
     customGlbRoot = root;
 
-    if (size.x > 400 && size.z > 400) {
-      goToPreset('overview', true);
+    controls.minDistance = 2.0;
+    applyMood(currentMoodKey);
+
+    if (size.x > 100 && size.z > 100) {
+      // Open directly on the jaw-dropping 1:1 street-level entrance view!
+      goToPreset('shotengai', true);
     } else {
-      const span = Math.max(size.x, size.z, 40);
-      camera.position.set(span * 0.52, Math.max(24, size.y * 1.4), span * 0.56);
-      controls.target.set(0, Math.min(8, size.y * 0.25), 0);
+      const span = Math.max(size.x, size.z, 20);
+      camera.position.set(span * 0.52, Math.max(12, size.y * 1.4), span * 0.56);
+      controls.target.set(0, Math.min(4, size.y * 0.25), 0);
       setNavMode('orbit', true);
     }
 
     ui.title.textContent = label;
-    ui.meta.textContent = `PLATEAU M4 实景 · ${meshCount} 网格 · ${currentMood.label}`;
-    showToast(`已加载 ${label}（${meshCount} 网格 · 已接入实时湿地倒影与 3D 假室内）`);
+    ui.meta.textContent = `写实 3D 实景 · ${meshCount} 网格 · ${currentMood.label}`;
+    showToast(`已加载 ${label}（${meshCount} 网格 · 真实 PBR 写实资产）`);
   } catch (err) {
     showToast(`GLB 加载失败：${err.message || '请先在 Mac mini M4 导出 assets/district.glb'}`, 4000);
   }
@@ -767,7 +741,7 @@ function animate(now) {
     if (walkState.keys.has('a') || walkState.keys.has('arrowleft')) strafe -= 1;
 
     if (Math.abs(fwd) > 0.02 || Math.abs(strafe) > 0.02) {
-      const speed = 11.5 * dt;
+      const speed = (customGlbRoot ? 3.8 : 11.5) * dt;
       moveFwd.set(-Math.sin(walkState.yaw), 0, -Math.cos(walkState.yaw));
       moveRight.set(Math.cos(walkState.yaw), 0, -Math.sin(walkState.yaw));
       const nx = THREE.MathUtils.clamp(camera.position.x + moveFwd.x * fwd * speed + moveRight.x * strafe * speed, -122, 122);
@@ -775,7 +749,7 @@ function animate(now) {
       const resolved = resolveWalkCollision(nx, nz, 0.9);
       camera.position.x = resolved.x;
       camera.position.z = resolved.z;
-      camera.position.y = 1.95;
+      camera.position.y = customGlbRoot ? 1.55 : 1.95;
     }
   } else {
     controls.update();
@@ -803,8 +777,8 @@ function animate(now) {
 /* ---------- Boot ---------- */
 const glbParam = new URLSearchParams(window.location.search).get('glb');
 if (glbParam) {
-  applyMood('sunset');
-  loadGLBScene(glbParam, 'Blender 实景预览').then(() => requestAnimationFrame(animate));
+  applyMood('magic');
+  loadGLBScene(glbParam, '東京・路地裏实景').then(() => requestAnimationFrame(animate));
 } else {
   loadBuiltin().then(() => {
     goToPreset('overview', true);
