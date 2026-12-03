@@ -751,11 +751,17 @@ export function buildCityScene(data, libs, mood) {
         awning.castShadow = true;
         propsGroup.add(awning);
 
-        // Two diagonal metal support rods anchoring awning to facade
+        // Two diagonal metal support rods tucked cleanly underneath awning from wall to front rim
         for (const s of [-0.42, 0.42]) {
-          const sx = mx + tx * (awW * s) + nx * 0.52;
-          const sz = mz + tz * (awW * s) + nz * 0.52;
-          pushMat(matStruts, sx, shopH - 0.55, sz, -eAng, 1, 1, 1, -0.78, 0);
+          const sx = mx + tx * (awW * s) + nx * 0.48;
+          const sz = mz + tz * (awW * s) + nz * 0.48;
+          _dummy.position.set(sx, shopH - 0.64, sz);
+          _dummy.rotation.order = 'YXZ';
+          _dummy.rotation.set(0.72, -eAng, 0);
+          _dummy.scale.set(1, 1, 1);
+          _dummy.updateMatrix();
+          matStruts.push(_dummy.matrix.clone());
+          _dummy.rotation.order = 'XYZ';
         }
 
         // Hanging warm glowing Izakaya Paper Lanterns (提灯) under select awnings!
@@ -879,14 +885,14 @@ export function buildCityScene(data, libs, mood) {
   addBatch(root, createInstancedBatch(new THREE.CylinderGeometry(0.65, 0.65, 1.45, 10), libs.roofs.kawaraBlue, matTanks, true));
   addBatch(root, createInstancedBatch(new THREE.BoxGeometry(1.0, 0.16, 0.92), libs.concreteMat, matBalconySlabs, true, true));
   addBatch(root, createInstancedBatch(new THREE.BoxGeometry(1.0, 0.92, 0.06), libs.darkMetalMat, matBalconyRails, true));
-  addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.025, 0.025, 1.1, 5), libs.darkMetalMat, matStruts, false));
+  addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.022, 0.022, 1.05, 5), libs.darkMetalMat, matStruts, false));
   addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.22, 0.17, 0.46, 8), libs.potMat, matPots, true));
   addBatch(propsGroup, createInstancedBatch(new THREE.DodecahedronGeometry(0.38, 1), libs.foliageB, matShrubs, true));
   addBatch(propsGroup, createInstancedBatch(new THREE.BoxGeometry(0.56, 0.92, 0.42), libs.woodMat, matMenuBoards, true));
   addBatch(propsGroup, createInstancedBatch(new THREE.SphereGeometry(0.18, 8, 8).scale(1, 1.45, 1), libs.lanternRedMat, matLanternRed, false));
   addBatch(propsGroup, createInstancedBatch(new THREE.SphereGeometry(0.17, 8, 8).scale(1, 1.35, 1), libs.lanternWarmMat, matLanternWarm, false));
-  addBatch(propsGroup, createInstancedBatch(new THREE.TorusGeometry(0.28, 0.04, 6, 12), libs.darkMetalMat, matBikeWheels, true));
-  addBatch(propsGroup, createInstancedBatch(new THREE.BoxGeometry(1.05, 0.34, 0.14), libs.bikeMats[0], matBikeFrames, true));
+  addBatch(propsGroup, createInstancedBatch(new THREE.TorusGeometry(0.28, 0.032, 6, 12), libs.darkMetalMat, matBikeWheels, true));
+  addBatch(propsGroup, createInstancedBatch(new THREE.BoxGeometry(0.92, 0.07, 0.06), libs.bikeMats[0], matBikeFrames, true));
   addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.045, 0.055, 3.1, 6), libs.concreteMat, matMirrorPosts, true));
   addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.36, 0.36, 0.09, 12).rotateX(Math.PI * 0.5), libs.mirrorGlassMat, matMirrors, false));
   addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.13, 0.22, 2.5, 7), libs.trunkMat, matTrunks, true));
