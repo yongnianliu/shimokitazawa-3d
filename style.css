@@ -325,3 +325,11 @@ html, body {
 @media (min-width: 720px) {
   .dock { flex-direction: row; gap: 10px; }
 }
+
+@media (max-width: 480px) {
+  .title-card { padding: 8px 11px; }
+  .title-card h1 { font-size: 15px; }
+  .top-actions { gap: 5px; }
+  .pill { padding: 9px 10px; font-size: 12px; }
+}
+

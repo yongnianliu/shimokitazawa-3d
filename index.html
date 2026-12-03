@@ -31,6 +31,7 @@
     </div>
 
     <div class="top-actions">
+      <button id="btn-audio" class="pill" title="黄昏环境音与电车声">音效</button>
       <button id="btn-mode" class="pill accent" title="切换环绕 / 街头漫游">街头漫游</button>
       <button id="btn-drawer" class="pill" aria-expanded="false" aria-controls="drawer">设置</button>
     </div>
@@ -62,14 +63,17 @@
   <!-- Collapsible settings & OSM data drawer -->
   <aside id="drawer" class="drawer hidden" aria-label="管线与数据设置">
     <div class="drawer-head">
-      <h2>风格化管线设置</h2>
+      <h2>PBR 电影管线与数据</h2>
       <button id="btn-close-drawer" class="icon-btn" aria-label="关闭">✕</button>
     </div>
 
     <section class="group">
-      <h3>画面图层（对比程序化效果）</h3>
+      <h3>画面质感（可实时开关对比）</h3>
       <div class="toggles">
-        <label class="toggle"><input type="checkbox" id="chk-outlines" checked /><span>动漫墨线描边</span></label>
+        <label class="toggle"><input type="checkbox" id="chk-bloom" checked /><span>HDR 电影泛光 + AgX 色调</span></label>
+        <label class="toggle"><input type="checkbox" id="chk-wet" checked /><span>雨后积水实时倒影（Planar）</span></label>
+        <label class="toggle"><input type="checkbox" id="chk-ao" checked /><span>建筑底部接触 AO 与黄昏边缘光</span></label>
+        <label class="toggle"><input type="checkbox" id="chk-outlines" /><span>二次元墨线描边（可选）</span></label>
         <label class="toggle"><input type="checkbox" id="chk-poles" checked /><span>电线杆与下垂电线</span></label>
         <label class="toggle"><input type="checkbox" id="chk-props" checked /><span>招牌 / 贩卖机 / 树木</span></label>
       </div>

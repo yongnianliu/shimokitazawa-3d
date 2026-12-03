@@ -1,102 +1,100 @@
 import * as THREE from 'three';
+import {
+  FACADE_STYLES,
+  generateAsphaltPBR,
+  generateFacadePBR,
+  generateKawaraNormal,
+  generateShopfrontPBR,
+  generateSidewalkPBR,
+} from './pbrTextures.js';
 
 /* =========================================================
- *  二次元动漫风黄昏 — 材质、天穹着色器与程序化日式贴图
+ *  二次元映画風・黄昏 PBR 着色器、PMREM 环境光与雨后湿地反射
+ *  融合 Saltline (1.42MB 3A FPS) 的 PBR + onBeforeCompile + HDR 技法
  * ========================================================= */
 
 export const MOODS = {
   sunset: {
     label: '黄昏 17:15',
-    sunDir: new THREE.Vector3(-0.78, 0.25, -0.58).normalize(),
-    sunColor: 0xffbc70,
-    sunIntensity: 2.3,
-    hemiSky: 0xffb388,
-    hemiGround: 0x5c426b,
-    hemiIntensity: 1.25,
-    fillColor: 0x7e92e6,
-    fillIntensity: 0.55,
-    fogColor: 0xeb9273,
-    fogNear: 105,
-    fogFar: 365,
-    skyTop: 0x1e3373,
-    skyMid: 0xcf6174,
-    skyHorizon: 0xffb861,
-    cloudDark: 0x553b6e,
-    cloudLit: 0xffd794,
-    skylineColor: 0x6f4e78,
-    windowGlow: 0.34,
-    lampGlow: 0.55,
-    outlineColor: 0x2e1b2e,
-    exposure: 1.06,
+    sunDir: new THREE.Vector3(-0.78, 0.22, -0.58).normalize(),
+    sunColor: 0xffb366,
+    sunIntensity: 3.1,
+    hemiSky: 0xffa882,
+    hemiGround: 0x3b2f52,
+    hemiIntensity: 1.05,
+    fillColor: 0x6f84db,
+    fillIntensity: 0.65,
+    fogColor: 0xd97d68,
+    fogDensity: 0.0024,
+    skyTop: 0x192a66,
+    skyMid: 0xc2546c,
+    skyHorizon: 0xffab57,
+    cloudDark: 0x45305e,
+    cloudLit: 0xffcf88,
+    skylineColor: 0x5d4166,
+    windowGlow: 0.95,
+    lampGlow: 1.25,
+    bloomStrength: 0.38,
+    outlineColor: 0x261529,
+    exposure: 1.15,
+    rimColor: 0xffad60,
+    rimStrength: 0.26,
   },
   magic: {
     label: '逢魔 17:50',
-    sunDir: new THREE.Vector3(-0.82, 0.13, -0.56).normalize(),
-    sunColor: 0xff7e57,
-    sunIntensity: 1.75,
-    hemiSky: 0xd46e8a,
-    hemiGround: 0x3b2a54,
-    hemiIntensity: 1.05,
-    fillColor: 0x6d7fd6,
-    fillIntensity: 0.62,
-    fogColor: 0xa15172,
-    fogNear: 90,
-    fogFar: 340,
-    skyTop: 0x152052,
-    skyMid: 0x943760,
-    skyHorizon: 0xf5764e,
-    cloudDark: 0x3a2452,
-    cloudLit: 0xff9a6e,
-    skylineColor: 0x452d57,
-    windowGlow: 1.05,
-    lampGlow: 1.1,
-    outlineColor: 0x1f1326,
-    exposure: 1.03,
+    sunDir: new THREE.Vector3(-0.82, 0.11, -0.56).normalize(),
+    sunColor: 0xff704d,
+    sunIntensity: 2.55,
+    hemiSky: 0xc45d7e,
+    hemiGround: 0x241d3d,
+    hemiIntensity: 0.85,
+    fillColor: 0x5c72cf,
+    fillIntensity: 0.58,
+    fogColor: 0x874063,
+    fogDensity: 0.0028,
+    skyTop: 0x111a47,
+    skyMid: 0x852d59,
+    skyHorizon: 0xeb6742,
+    cloudDark: 0x2e1c47,
+    cloudLit: 0xff8a61,
+    skylineColor: 0x39254c,
+    windowGlow: 1.75,
+    lampGlow: 1.85,
+    bloomStrength: 0.48,
+    outlineColor: 0x1b1024,
+    exposure: 1.15,
+    rimColor: 0xff7b59,
+    rimStrength: 0.32,
   },
   bluehour: {
     label: '蓝调 18:30',
-    sunDir: new THREE.Vector3(-0.84, 0.06, -0.54).normalize(),
-    sunColor: 0x9cb2ff,
-    sunIntensity: 0.9,
-    hemiSky: 0x5876bf,
-    hemiGround: 0x24213d,
-    hemiIntensity: 1.0,
-    fillColor: 0xffa663,
-    fillIntensity: 0.42,
-    fogColor: 0x3a4d80,
-    fogNear: 80,
-    fogFar: 320,
-    skyTop: 0x0c1436,
-    skyMid: 0x28417a,
-    skyHorizon: 0x785985,
-    cloudDark: 0x1e2a52,
-    cloudLit: 0x9c759c,
-    skylineColor: 0x232f57,
-    windowGlow: 1.65,
-    lampGlow: 1.55,
-    outlineColor: 0x131226,
-    exposure: 1.02,
+    sunDir: new THREE.Vector3(-0.84, 0.05, -0.54).normalize(),
+    sunColor: 0x8fa8ff,
+    sunIntensity: 1.15,
+    hemiSky: 0x4360ad,
+    hemiGround: 0x15162b,
+    hemiIntensity: 0.82,
+    fillColor: 0xff9b59,
+    fillIntensity: 0.4,
+    fogColor: 0x28396b,
+    fogDensity: 0.0032,
+    skyTop: 0x09102e,
+    skyMid: 0x20376e,
+    skyHorizon: 0x694c7a,
+    cloudDark: 0x172245,
+    cloudLit: 0x8c688f,
+    skylineColor: 0x1b2447,
+    windowGlow: 2.45,
+    lampGlow: 2.4,
+    bloomStrength: 0.55,
+    outlineColor: 0x100f21,
+    exposure: 1.18,
+    rimColor: 0x7a96ff,
+    rimStrength: 0.24,
   },
 };
 
-/* ---------- 4-band Anime Cel Shading Gradient ---------- */
-export function createToonGradient() {
-  // Luminous anime shadow bands (never muddy pitch-black)
-  const data = new Uint8Array([
-    122, 122, 122, 255,
-    168, 168, 168, 255,
-    218, 218, 218, 255,
-    255, 255, 255, 255,
-  ]);
-  const tex = new THREE.DataTexture(data, 4, 1, THREE.RGBAFormat);
-  tex.minFilter = THREE.NearestFilter;
-  tex.magFilter = THREE.NearestFilter;
-  tex.generateMipmaps = false;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-/* ---------- Makoto Shinkai Style Anime Sunset Sky Dome ---------- */
+/* ---------- Makoto Shinkai Style HDR Anime Sunset Sky Dome ---------- */
 export function createAnimeSky(mood) {
   const uniforms = {
     uTop: { value: new THREE.Color(mood.skyTop) },
@@ -111,6 +109,7 @@ export function createAnimeSky(mood) {
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
+    toneMapped: false,
     uniforms,
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -158,35 +157,41 @@ export function createAnimeSky(mood) {
         vec3 d = normalize(vDir);
         float h = clamp(d.y, 0.0, 1.0);
 
-        vec3 sky = mix(uHorizon, uMid, smoothstep(0.0, 0.30, h));
-        sky = mix(sky, uTop, smoothstep(0.24, 0.82, h));
+        // Rich multi-stop twilight sky
+        vec3 sky = mix(uHorizon, uMid, smoothstep(0.0, 0.28, h));
+        sky = mix(sky, uTop, smoothstep(0.22, 0.80, h));
 
+        // HDR Sun glow & blazing sun disc (> 1.0 triggers golden Bloom!)
         float sunAmt = max(dot(d, normalize(uSunDir)), 0.0);
-        sky += uCloudLit * pow(sunAmt, 5.0) * 0.40;
-        sky += vec3(1.0, 0.94, 0.78) * pow(sunAmt, 42.0) * 0.72;
-        float disc = smoothstep(0.9964, 0.9983, sunAmt);
-        sky = mix(sky, vec3(1.0, 0.98, 0.88), disc);
+        sky += uCloudLit * pow(sunAmt, 4.5) * 0.52;
+        sky += vec3(1.5, 1.25, 0.85) * pow(sunAmt, 36.0) * 1.15;
+        float disc = smoothstep(0.9968, 0.9985, sunAmt);
+        sky = mix(sky, vec3(3.2, 2.75, 1.95), disc);
 
-        if (d.y > 0.025) {
-          vec2 uv = d.xz / (d.y + 0.16) * 0.85;
-          uv.x += uTime * 0.008;
-          uv.y -= uTime * 0.003;
+        // Layered Makoto Shinkai painted cumulus clouds
+        if (d.y > 0.015) {
+          vec2 uv = d.xz / (d.y + 0.14) * 0.78;
+          uv.x += uTime * 0.006;
+          uv.y -= uTime * 0.0025;
 
-          float n1 = fbm(uv * 1.45);
-          float n2 = fbm(uv * 2.9 + vec2(3.1, 1.7));
-          float density = n1 * 0.72 + n2 * 0.28;
+          float n1 = fbm(uv * 1.35);
+          float n2 = fbm(uv * 2.8 + vec2(3.1, 1.7));
+          float density = n1 * 0.70 + n2 * 0.30;
 
-          float mask = smoothstep(0.49, 0.60, density) * smoothstep(0.025, 0.15, d.y) * (1.0 - smoothstep(0.65, 0.95, d.y));
-          float rim = smoothstep(0.48, 0.72, density + sunAmt * 0.24);
-          float celRim = floor(rim * 3.0 + 0.35) / 3.0;
-          vec3 cloudCol = mix(uCloudDark, uCloudLit, clamp(celRim * 0.85 + pow(sunAmt, 3.0) * 0.55, 0.0, 1.0));
-          cloudCol += vec3(1.0, 0.82, 0.52) * pow(sunAmt, 6.0) * (1.0 - smoothstep(0.54, 0.66, density)) * 0.65;
+          float mask = smoothstep(0.47, 0.63, density) * smoothstep(0.015, 0.13, d.y) * (1.0 - smoothstep(0.68, 0.96, d.y));
+          // Volumetric cloud lighting: cool violet base, fiery backlit peach-gold top rim
+          float rim = smoothstep(0.45, 0.76, density + sunAmt * 0.26);
+          vec3 cloudCol = mix(uCloudDark, uCloudLit, clamp(rim * 0.88 + pow(sunAmt, 2.8) * 0.52, 0.0, 1.0));
+          // Silver-gold lining along edges facing the sun
+          float silver = (1.0 - smoothstep(0.50, 0.68, density)) * pow(sunAmt, 5.0);
+          cloudCol += vec3(1.85, 1.35, 0.78) * silver * 0.95;
 
-          sky = mix(sky, cloudCol, mask * 0.88);
+          sky = mix(sky, cloudCol, mask * 0.86);
         }
 
-        float horizonGlow = exp(-abs(d.y) * 14.0);
-        sky = mix(sky, uHorizon * 1.08, horizonGlow * 0.38);
+        // Warm horizon atmospheric scatter
+        float horizonGlow = exp(-abs(d.y) * 11.0);
+        sky = mix(sky, uHorizon * 1.15, horizonGlow * 0.42);
 
         gl_FragColor = vec4(sky, 1.0);
       }
@@ -198,287 +203,270 @@ export function createAnimeSky(mood) {
   return { mesh, uniforms };
 }
 
-/* ---------- Procedural Anime Japanese Building Facades ---------- */
-function seededRng(seed) {
-  let s = seed | 0;
-  return () => {
-    s = (s * 1664525 + 1013904223) | 0;
-    return ((s >>> 0) / 4294967296);
+/* ---------- Bake Live Sunset Sky into PMREM HDR IBL Environment Map ---------- */
+export function bakeSkyEnvMap(renderer, skyMesh) {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+  const envScene = new THREE.Scene();
+  const clone = new THREE.Mesh(skyMesh.geometry, skyMesh.material);
+  envScene.add(clone);
+  const envRT = pmrem.fromScene(envScene, 0.04, 0.1, 1000);
+  pmrem.dispose();
+  return envRT;
+}
+
+/* ---------- Saltline-style Building Shader Injection (Ground AO + Weathering + Sunset Rim) ---------- */
+function injectBuildingPBR(mat, bldUniforms) {
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, bldUniforms);
+    shader.vertexShader =
+      `varying vec3 vBWorldPos;\nvarying vec3 vBWorldNorm;\n` +
+      shader.vertexShader.replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+         vBWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+         vBWorldNorm = normalize(mat3(modelMatrix) * objectNormal);`
+      );
+    shader.fragmentShader =
+      `uniform vec3 uSunDirW;
+       uniform vec3 uRimCol;
+       uniform float uRimStr;
+       uniform float uAOOn;
+       varying vec3 vBWorldPos;
+       varying vec3 vBWorldNorm;\n` +
+      shader.fragmentShader.replace(
+        '#include <dithering_fragment>',
+        `// Ground-contact Ambient Occlusion & rain-splash dampness near sidewalk
+         float gAO = mix(0.64, 1.0, smoothstep(0.0, 2.3, vBWorldPos.y));
+         float hGrad = mix(0.92, 1.06, smoothstep(0.0, 18.0, vBWorldPos.y));
+         gl_FragColor.rgb *= mix(1.0, gAO * hGrad, uAOOn);
+
+         // Makoto Shinkai golden-hour grazing rim light on sunlit edges
+         vec3 viewDirW = normalize(cameraPosition - vBWorldPos);
+         float fres = pow(1.0 - max(dot(normalize(vBWorldNorm), viewDirW), 0.0), 3.0);
+         float sunSide = smoothstep(-0.2, 0.75, dot(normalize(vBWorldNorm), normalize(uSunDirW)));
+         gl_FragColor.rgb += uRimCol * fres * sunSide * uRimStr * smoothstep(1.0, 6.0, vBWorldPos.y);
+         #include <dithering_fragment>`
+      );
   };
+  mat.customProgramCacheKey = () => 'shimokita-bld-pbr-1';
+  return mat;
 }
 
-const STYLE_CONFIGS = {
-  cream_tile: {
-    wall: '#ede2cf',
-    trim: '#d4c5ad',
-    frame: '#3d333d',
-    tileLine: 'rgba(130,108,88,0.14)',
-    seed: 101,
-    cols: 5,
-    balcony: true,
-  },
-  warm_plaster: {
-    wall: '#e8d3c3',
-    trim: '#ccb09f',
-    frame: '#3d2e37',
-    tileLine: 'rgba(120,86,74,0.11)',
-    seed: 202,
-    cols: 4,
-    balcony: true,
-  },
-  shibuya_concrete: {
-    wall: '#d5d8e0',
-    trim: '#a7aebe',
-    frame: '#323647',
-    tileLine: 'rgba(60,68,90,0.16)',
-    seed: 303,
-    cols: 5,
-    balcony: false,
-  },
-  timber_retro: {
-    wall: '#cca987',
-    trim: '#967052',
-    frame: '#3a2720',
-    tileLine: 'rgba(72,44,28,0.18)',
-    seed: 404,
-    cols: 4,
-    balcony: true,
-  },
-  terracotta_brick: {
-    wall: '#cf8e78',
-    trim: '#a66958',
-    frame: '#36262c',
-    tileLine: 'rgba(84,42,36,0.20)',
-    seed: 505,
-    cols: 4,
-    balcony: false,
-  },
-};
+/* ---------- Saltline apron_wet Style Wet Road + Real-Time Planar Reflection Shader ---------- */
+function createWetRoadMaterial(baseHex, asphaltPBR, roadUniforms, keySuffix) {
+  const mat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(baseHex),
+    map: asphaltPBR.map,
+    normalMap: asphaltPBR.normalMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.72,
+    metalness: 0.05,
+    envMapIntensity: 1.25,
+  });
 
-function paintFacadePair(cfg) {
-  const W = 512;
-  const H = 512;
-  const cDiff = document.createElement('canvas');
-  const cEmis = document.createElement('canvas');
-  cDiff.width = cEmis.width = W;
-  cDiff.height = cEmis.height = H;
-  const g = cDiff.getContext('2d');
-  const e = cEmis.getContext('2d');
-  const rnd = seededRng(cfg.seed);
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, roadUniforms);
+    shader.vertexShader =
+      `varying vec3 vGWorld;\n` +
+      shader.vertexShader.replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+         vGWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+      );
 
-  g.fillStyle = cfg.wall;
-  g.fillRect(0, 0, W, H);
-  e.fillStyle = '#000000';
-  e.fillRect(0, 0, W, H);
+    shader.fragmentShader =
+      `uniform float uTime;
+       uniform float uWetness;
+       uniform float uReflOn;
+       uniform sampler2D uRefl;
+       uniform mat4 uReflMatrix;
+       uniform vec3 uSunDirW;
+       uniform vec3 uSunColW;
+       varying vec3 vGWorld;
 
-  g.strokeStyle = cfg.tileLine;
-  g.lineWidth = 2;
-  for (let y = 0; y < H; y += 16) {
-    g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke();
-  }
-  for (let x = 0; x < W; x += 32) {
-    g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke();
-  }
-
-  const rows = 4;
-  const cols = cfg.cols;
-  const rowH = H / rows;
-  const colW = W / cols;
-
-  for (let r = 0; r < rows; r++) {
-    const y0 = r * rowH;
-    g.fillStyle = cfg.trim;
-    g.fillRect(0, y0, W, 11);
-    g.fillStyle = 'rgba(42, 24, 48, 0.13)';
-    g.fillRect(0, y0 + 11, W, 7);
-
-    for (let c = 0; c < cols; c++) {
-      const padX = colW * 0.21;
-      const wx = c * colW + padX;
-      const ww = colW - padX * 2;
-      const wy = y0 + 28;
-      const wh = rowH - 50;
-
-      const lit = rnd() < 0.30;
-
-      g.fillStyle = cfg.frame;
-      g.fillRect(wx - 3, wy - 3, ww + 6, wh + 6);
-
-      if (lit) {
-        const warmChoices = ['#ffd078', '#ffbd66', '#ffe3a6', '#ffb46e'];
-        const col = warmChoices[(rnd() * warmChoices.length) | 0];
-        const grad = g.createLinearGradient(wx, wy, wx, wy + wh);
-        grad.addColorStop(0, '#fff2cc');
-        grad.addColorStop(1, col);
-        g.fillStyle = grad;
-        g.fillRect(wx, wy, ww, wh);
-
-        e.fillStyle = col;
-        e.fillRect(wx, wy, ww, wh);
-      } else {
-        const grad = g.createLinearGradient(wx, wy, wx, wy + wh);
-        grad.addColorStop(0, '#4c5587');
-        grad.addColorStop(0.62, '#7b6894');
-        grad.addColorStop(1, '#d68c82');
-        g.fillStyle = grad;
-        g.fillRect(wx, wy, ww, wh);
-
-        g.fillStyle = 'rgba(255, 228, 194, 0.30)';
-        g.beginPath();
-        g.moveTo(wx + ww * 0.12, wy);
-        g.lineTo(wx + ww * 0.42, wy);
-        g.lineTo(wx + ww * 0.14, wy + wh);
-        g.lineTo(wx, wy + wh);
-        g.closePath();
-        g.fill();
-      }
-
-      g.fillStyle = cfg.frame;
-      g.fillRect(wx + ww * 0.48, wy, 3, wh);
-      g.fillRect(wx, wy + wh * 0.58, ww, 3);
-      e.fillStyle = '#000000';
-      e.fillRect(wx + ww * 0.48, wy, 3, wh);
-      e.fillRect(wx, wy + wh * 0.58, ww, 3);
-
-      // Subtle Japanese balcony handrail across lower part of residential windows
-      if (cfg.balcony) {
-        const ry = wy + wh - 16;
-        g.fillStyle = cfg.frame;
-        g.fillRect(wx - 8, ry, ww + 16, 4);
-        for (let bx = wx - 6; bx <= wx + ww + 6; bx += 11) {
-          g.fillRect(bx, ry, 2, 20);
-        }
-        e.fillStyle = '#000000';
-        e.fillRect(wx - 8, ry, ww + 16, 4);
-      }
-
-      g.fillStyle = cfg.trim;
-      g.fillRect(wx - 6, wy + wh + 2, ww + 12, 6);
-    }
-  }
-
-  const diffTex = new THREE.CanvasTexture(cDiff);
-  diffTex.colorSpace = THREE.SRGBColorSpace;
-  diffTex.wrapS = diffTex.wrapT = THREE.RepeatWrapping;
-  diffTex.anisotropy = 4;
-
-  const emisTex = new THREE.CanvasTexture(cEmis);
-  emisTex.colorSpace = THREE.SRGBColorSpace;
-  emisTex.wrapS = emisTex.wrapT = THREE.RepeatWrapping;
-  emisTex.anisotropy = 4;
-
-  return { diffTex, emisTex };
+       float shHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+       float shNoise(vec2 p) {
+         vec2 i = floor(p), f = fract(p);
+         f = f * f * (3.0 - 2.0 * f);
+         return mix(
+           mix(shHash(i), shHash(i + vec2(1.0, 0.0)), f.x),
+           mix(shHash(i + vec2(0.0, 1.0)), shHash(i + vec2(1.0, 1.0)), f.x),
+           f.y
+         );
+       }
+       float shFbm(vec2 p) {
+         return shNoise(p) * 0.55 + shNoise(p * 2.13 + 3.1) * 0.30 + shNoise(p * 4.37 + 7.4) * 0.15;
+       }\n` +
+      shader.fragmentShader
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+           float pN = shFbm(vGWorld.xz * 0.085);
+           float gPuddle = smoothstep(0.60 - uWetness * 0.30, 0.44 - uWetness * 0.25, pN) * uWetness;
+           float gDamp = smoothstep(0.75, 0.35, pN) * uWetness;
+           // Wet asphalt darkens physically (absorbs diffuse, boosts specular!)
+           diffuseColor.rgb *= mix(1.0, 0.56, max(gPuddle, gDamp * 0.55));`
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `float roughnessFactor = mix(roughness, 0.055, gPuddle);
+           roughnessFactor = mix(roughnessFactor, 0.26, gDamp * (1.0 - gPuddle));`
+        )
+        .replace(
+          '#include <lights_fragment_end>',
+          `#include <lights_fragment_end>
+           // Real-time planar reflection in puddles & damp sheen (Saltline zb + apron_wet!)
+           if (uReflOn > 0.5 && uWetness > 0.05) {
+             vec4 rProj = uReflMatrix * vec4(vGWorld, 1.0);
+             vec2 rUv = rProj.xy / max(rProj.w, 0.0001);
+             // Subtle micro-ripple distortion on puddle water surface
+             vec2 rip = vec2(
+               sin(vGWorld.x * 2.4 + uTime * 1.4) * 0.0018,
+               cos(vGWorld.z * 2.2 - uTime * 1.1) * 0.0018
+             ) * (0.4 + gPuddle * 0.6);
+             vec2 sUv = clamp(rUv + rip, vec2(0.002), vec2(0.998));
+             vec3 reflCol = texture2D(uRefl, sUv).rgb;
+             vec3 vDir = normalize(cameraPosition - vGWorld);
+             float fresnel = 0.12 + 0.88 * pow(1.0 - max(vDir.y, 0.0), 3.2);
+             float reflMask = clamp(gPuddle * 0.92 + gDamp * 0.26, 0.0, 1.0) * fresnel;
+             reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, reflCol, reflMask);
+           }
+           // Stretched golden sunset glint along wet road
+           vec3 vDir2 = normalize(cameraPosition - vGWorld);
+           vec3 halfV = normalize(normalize(uSunDirW) + vDir2);
+           float sunGlint = pow(max(halfV.y, 0.0), mix(18.0, 90.0, gPuddle));
+           reflectedLight.directSpecular += uSunColW * sunGlint * (0.18 + gPuddle * 0.75) * uWetness;`
+        );
+  };
+  mat.customProgramCacheKey = () => `shimokita-wet-road-${keySuffix}`;
+  return mat;
 }
 
-export function createMaterialLibrary(gradientMap, mood) {
+/* ---------- Master Material Library ---------- */
+export function createMaterialLibrary(mood, planarTarget, planarMatrix) {
+  const bldUniforms = {
+    uSunDirW: { value: mood.sunDir.clone() },
+    uRimCol: { value: new THREE.Color(mood.rimColor) },
+    uRimStr: { value: mood.rimStrength },
+    uAOOn: { value: 1.0 },
+  };
+
+  const roadUniforms = {
+    uTime: { value: 0 },
+    uWetness: { value: 0.78 },
+    uReflOn: { value: 1.0 },
+    uRefl: { value: planarTarget.texture },
+    uReflMatrix: { value: planarMatrix },
+    uSunDirW: { value: mood.sunDir.clone() },
+    uSunColW: { value: new THREE.Color(mood.sunColor) },
+  };
+
   const facades = {};
   const litMaterials = [];
 
-  for (const [key, cfg] of Object.entries(STYLE_CONFIGS)) {
-    const { diffTex, emisTex } = paintFacadePair(cfg);
-    const mat = new THREE.MeshToonMaterial({
-      map: diffTex,
-      emissive: new THREE.Color(0xffb45c),
-      emissiveMap: emisTex,
+  for (const [key, cfg] of Object.entries(FACADE_STYLES)) {
+    const pbr = generateFacadePBR(cfg);
+    const mat = new THREE.MeshStandardMaterial({
+      map: pbr.map,
+      normalMap: pbr.normalMap,
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      roughnessMap: pbr.roughnessMap,
+      roughness: 1.0,
+      metalness: 0.14,
+      emissive: new THREE.Color(0xffb866),
+      emissiveMap: pbr.emissiveMap,
       emissiveIntensity: mood.windowGlow,
-      gradientMap,
+      envMapIntensity: 1.35,
     });
+    injectBuildingPBR(mat, bldUniforms);
     facades[key] = mat;
     litMaterials.push(mat);
   }
 
-  // Ground-floor glowing shopfront material
-  const shopCanvas = document.createElement('canvas');
-  const shopEmis = document.createElement('canvas');
-  shopCanvas.width = shopEmis.width = 256;
-  shopCanvas.height = shopEmis.height = 128;
-  const sg = shopCanvas.getContext('2d');
-  const se = shopEmis.getContext('2d');
-  sg.fillStyle = '#3b2b28';
-  sg.fillRect(0, 0, 256, 128);
-  se.fillStyle = '#000000';
-  se.fillRect(0, 0, 256, 128);
-  // Wide warm shop window + door
-  const sGrad = sg.createLinearGradient(0, 18, 0, 118);
-  sGrad.addColorStop(0, '#fff2c9');
-  sGrad.addColorStop(1, '#ffa857');
-  for (const [x, w] of [[14, 140], [168, 72]]) {
-    sg.fillStyle = sGrad;
-    sg.fillRect(x, 18, w, 98);
-    se.fillStyle = '#ffc570';
-    se.fillRect(x, 18, w, 98);
-    // Interior shelf silhouettes
-    sg.fillStyle = 'rgba(92, 52, 42, 0.25)';
-    sg.fillRect(x, 76, w, 12);
-    sg.fillRect(x + w * 0.5, 18, 4, 98);
-  }
-  const shopDiffTex = new THREE.CanvasTexture(shopCanvas);
-  shopDiffTex.colorSpace = THREE.SRGBColorSpace;
-  shopDiffTex.wrapS = THREE.RepeatWrapping;
-  const shopEmisTex = new THREE.CanvasTexture(shopEmis);
-  shopEmisTex.colorSpace = THREE.SRGBColorSpace;
-  shopEmisTex.wrapS = THREE.RepeatWrapping;
-
-  const shopfrontMat = new THREE.MeshToonMaterial({
-    map: shopDiffTex,
-    emissive: new THREE.Color(0xffb562),
-    emissiveMap: shopEmisTex,
-    emissiveIntensity: mood.windowGlow * 1.15,
-    gradientMap,
+  // 1F Shopfront PBR
+  const sfPBR = generateShopfrontPBR();
+  const shopfrontMat = new THREE.MeshStandardMaterial({
+    map: sfPBR.map,
+    normalMap: sfPBR.normalMap,
+    normalScale: new THREE.Vector2(0.8, 0.8),
+    roughnessMap: sfPBR.roughnessMap,
+    roughness: 1.0,
+    metalness: 0.12,
+    emissive: new THREE.Color(0xffb866),
+    emissiveMap: sfPBR.emissiveMap,
+    emissiveIntensity: mood.windowGlow * 1.35,
+    envMapIntensity: 1.4,
   });
+  injectBuildingPBR(shopfrontMat, bldUniforms);
   litMaterials.push(shopfrontMat);
 
-  // Roof materials (anime terracotta, deep blue-grey Japanese kawara tile, weathered flat concrete)
+  // Kawara tile & flat concrete roofs
+  const kawaraNormal = generateKawaraNormal();
   const roofs = {
-    flat: new THREE.MeshToonMaterial({ color: 0x9c9499, gradientMap }),
-    kawaraBlue: new THREE.MeshToonMaterial({ color: 0x576682, gradientMap }),
-    kawaraRed: new THREE.MeshToonMaterial({ color: 0xa85249, gradientMap }),
-    kawaraDark: new THREE.MeshToonMaterial({ color: 0x564e63, gradientMap }),
+    flat: new THREE.MeshStandardMaterial({ color: 0x877e86, roughness: 0.88, metalness: 0.04 }),
+    kawaraBlue: new THREE.MeshStandardMaterial({ color: 0x455470, normalMap: kawaraNormal, normalScale: new THREE.Vector2(1.1, 1.1), roughness: 0.45, metalness: 0.12 }),
+    kawaraRed: new THREE.MeshStandardMaterial({ color: 0x99443d, normalMap: kawaraNormal, normalScale: new THREE.Vector2(1.1, 1.1), roughness: 0.50, metalness: 0.08 }),
+    kawaraDark: new THREE.MeshStandardMaterial({ color: 0x3b384a, normalMap: kawaraNormal, normalScale: new THREE.Vector2(1.1, 1.1), roughness: 0.42, metalness: 0.15 }),
   };
 
-  // Skyline distant silhouette material
-  const skylineMat = new THREE.MeshToonMaterial({
+  const skylineMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(mood.skylineColor),
-    gradientMap,
+    roughness: 0.92,
+    metalness: 0.05,
+    envMapIntensity: 0.4,
   });
 
-  // Outline material (crisp anime ink edges)
   const outlineMat = new THREE.LineBasicMaterial({
     color: new THREE.Color(mood.outlineColor),
     transparent: true,
-    opacity: 0.58,
+    opacity: 0.34,
   });
 
-  // Road / sidewalk / concrete materials (luminous warm dusk tones, never pitch-black)
-  const roadMat = new THREE.MeshToonMaterial({ color: 0x6a647a, gradientMap });
-  const shoppingRoadMat = new THREE.MeshToonMaterial({ color: 0x8f7775, gradientMap });
-  const promenadeMat = new THREE.MeshToonMaterial({ color: 0xad9a8c, gradientMap });
-  const concreteMat = new THREE.MeshToonMaterial({ color: 0xb8aca8, gradientMap });
-  const darkMetalMat = new THREE.MeshToonMaterial({ color: 0x363442, gradientMap });
-  const poleMat = new THREE.MeshToonMaterial({ color: 0x5c5358, gradientMap });
-  const cableMat = new THREE.LineBasicMaterial({ color: 0x221726, transparent: true, opacity: 0.85 });
+  // Wet PBR Road & Sidewalk materials
+  const asphaltPBR = generateAsphaltPBR();
+  const sidewalkPBR = generateSidewalkPBR();
 
-  // Lamp emissive bulb
-  const lampBulbMat = new THREE.MeshBasicMaterial({ color: 0xffe4a8 });
+  const roadMat = createWetRoadMaterial(0x7c788a, asphaltPBR, roadUniforms, 'asphalt');
+  const shoppingRoadMat = createWetRoadMaterial(0x9e827d, asphaltPBR, roadUniforms, 'shopping');
+  const promenadeMat = createWetRoadMaterial(0xb5a193, sidewalkPBR, roadUniforms, 'promenade');
 
-  // Tree foliage (warm anime green with sunset tone)
-  const foliageA = new THREE.MeshToonMaterial({ color: 0x5f8f54, gradientMap });
-  const foliageB = new THREE.MeshToonMaterial({ color: 0x7da356, gradientMap });
-  const trunkMat = new THREE.MeshToonMaterial({ color: 0x63483b, gradientMap });
+  const groundMat = new THREE.MeshStandardMaterial({
+    color: 0xa69b99,
+    map: sidewalkPBR.map,
+    normalMap: sidewalkPBR.normalMap,
+    normalScale: new THREE.Vector2(0.6, 0.6),
+    roughness: 0.72,
+    metalness: 0.04,
+  });
 
-  // Awning colors (classic Japanese shotengai palette)
-  const awningMats = [0xc94a3e, 0x35697a, 0xd68c38, 0x4a7554, 0x9e3e4d, 0x3b4d78].map(
-    (c) => new THREE.MeshToonMaterial({ color: c, gradientMap })
+  const concreteMat = new THREE.MeshStandardMaterial({ color: 0xaba19e, roughness: 0.82, metalness: 0.05 });
+  const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x323442, roughness: 0.36, metalness: 0.72 });
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x696166, roughness: 0.78, metalness: 0.08 });
+  const cableMat = new THREE.LineBasicMaterial({ color: 0x1c1321, transparent: true, opacity: 0.82 });
+
+  // HDR emissive streetlamp bulb (> 1.0 triggers golden Bloom!)
+  const lampBulbMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 2.0, 1.1), toneMapped: false });
+
+  // Trees
+  const foliageA = new THREE.MeshStandardMaterial({ color: 0x528249, roughness: 0.82, metalness: 0.0 });
+  const foliageB = new THREE.MeshStandardMaterial({ color: 0x73994d, roughness: 0.78, metalness: 0.0 });
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c4136, roughness: 0.92, metalness: 0.0 });
+
+  // Canvas awnings
+  const awningMats = [0xc24236, 0x2f6375, 0xcf8230, 0x436e4d, 0x943746, 0x354770].map(
+    (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.78, metalness: 0.04 })
   );
 
-  // Vending machine material
+  // Vending machine (HDR emissive drink panel!)
   const vendTex = createVendingTexture();
-  const vendEmisMat = new THREE.MeshToonMaterial({
+  const vendEmisMat = new THREE.MeshStandardMaterial({
     map: vendTex,
     emissive: new THREE.Color(0xfff0d4),
     emissiveMap: vendTex,
-    emissiveIntensity: mood.lampGlow * 0.75,
-    gradientMap,
+    emissiveIntensity: mood.lampGlow * 1.05,
+    roughness: 0.25,
+    metalness: 0.35,
   });
   litMaterials.push(vendEmisMat);
 
@@ -491,6 +479,7 @@ export function createMaterialLibrary(gradientMap, mood) {
     roadMat,
     shoppingRoadMat,
     promenadeMat,
+    groundMat,
     concreteMat,
     darkMetalMat,
     poleMat,
@@ -502,6 +491,8 @@ export function createMaterialLibrary(gradientMap, mood) {
     awningMats,
     vendEmisMat,
     litMaterials,
+    bldUniforms,
+    roadUniforms,
   };
 }
 
@@ -512,10 +503,8 @@ function createVendingTexture() {
   const g = c.getContext('2d');
   g.fillStyle = '#f2ede4';
   g.fillRect(0, 0, 128, 192);
-  // Red or blue top header
   g.fillStyle = '#d9483b';
   g.fillRect(0, 0, 128, 28);
-  // Glowing drink display panel
   g.fillStyle = '#fff6dc';
   g.fillRect(10, 34, 108, 92);
   const drinkCols = ['#e65545', '#4ba3d9', '#f2b84b', '#66b868', '#ffffff', '#e87fa0'];
@@ -525,7 +514,6 @@ function createVendingTexture() {
       g.fillRect(16 + col * 16, 42 + row * 28, 11, 20);
     }
   }
-  // Dispense slot
   g.fillStyle = '#2c2733';
   g.fillRect(14, 144, 100, 34);
   const tex = new THREE.CanvasTexture(c);
@@ -569,9 +557,7 @@ export function getSignMaterial(text, vertical, paletteIdx, mood) {
     const step = (c.height - 32) / Math.max(chars.length, 1);
     const fs = Math.min(44, step * 0.82);
     g.font = `700 ${fs}px "Zen Kaku Gothic New", "Noto Sans JP", "Noto Sans SC", sans-serif`;
-    chars.forEach((ch, idx) => {
-      g.fillText(ch, c.width / 2, 16 + step * (idx + 0.5));
-    });
+    chars.forEach((ch, idx) => g.fillText(ch, c.width / 2, 16 + step * (idx + 0.5)));
   } else {
     g.font = `700 40px "Zen Kaku Gothic New", "Noto Sans JP", "Noto Sans SC", sans-serif`;
     g.fillText(chars.join(''), c.width / 2, c.height / 2 + 2);
@@ -583,10 +569,11 @@ export function getSignMaterial(text, vertical, paletteIdx, mood) {
 
   const mat = new THREE.MeshStandardMaterial({
     map: tex,
-    emissive: new THREE.Color(0xffd7a3),
+    emissive: new THREE.Color(0xffdfa8),
     emissiveMap: tex,
-    emissiveIntensity: mood.lampGlow * 0.55,
-    roughness: 0.7,
+    emissiveIntensity: mood.lampGlow * 0.72,
+    roughness: 0.32,
+    metalness: 0.1,
   });
   signCache.set(key, mat);
   return mat;
@@ -594,11 +581,10 @@ export function getSignMaterial(text, vertical, paletteIdx, mood) {
 
 export function updateSignGlow(intensity) {
   for (const mat of signCache.values()) {
-    mat.emissiveIntensity = intensity * 0.55;
+    mat.emissiveIntensity = intensity * 0.72;
   }
 }
 
-/* ---------- Soft Halo Sprite for Street Lamps ---------- */
 export function createGlowSpriteTexture() {
   const c = document.createElement('canvas');
   c.width = c.height = 128;

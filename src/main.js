@@ -2,16 +2,18 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   MOODS,
+  bakeSkyEnvMap,
   createAnimeSky,
   createMaterialLibrary,
-  createToonGradient,
   updateSignGlow,
 } from './animeMaterials.js';
+import { createAmbientAudio } from './ambientAudio.js';
 import { buildCityScene } from './cityBuilder.js';
 import { fetchLiveOSM } from './osmLoader.js';
+import { createHDRPipeline, createPlanarReflector } from './postFx.js';
 
 /* =========================================================
- *  下北沢・黄昏 3D — 主场景、相机机位、手机漫游与时段切换
+ *  下北沢・雨后黄昏 3D (v2 — PBR + PMREM + Planar Reflection + HDR AgX Bloom)
  * ========================================================= */
 
 const $ = (id) => document.getElementById(id);
@@ -19,6 +21,7 @@ const ui = {
   canvas: $('scene'),
   title: $('district-title'),
   meta: $('district-meta'),
+  btnAudio: $('btn-audio'),
   btnMode: $('btn-mode'),
   btnDrawer: $('btn-drawer'),
   btnCloseDrawer: $('btn-close-drawer'),
@@ -27,6 +30,9 @@ const ui = {
   moodBar: $('mood-bar'),
   joystick: $('joystick'),
   joyKnob: $('joy-knob'),
+  chkBloom: $('chk-bloom'),
+  chkWet: $('chk-wet'),
+  chkAO: $('chk-ao'),
   chkOutlines: $('chk-outlines'),
   chkPoles: $('chk-poles'),
   chkProps: $('chk-props'),
@@ -39,7 +45,7 @@ const renderer = new THREE.WebGLRenderer({ canvas: ui.canvas, antialias: true, p
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMapping = THREE.NoToneMapping; // Handled by AgX pass in postFx.js
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
@@ -54,7 +60,12 @@ controls.minDistance = 8;
 controls.maxDistance = 210;
 controls.panSpeed = 0.85;
 
-/* ---------- Lighting & Sky ---------- */
+/* ---------- Post-FX & Planar Reflection ---------- */
+const hdrPipeline = createHDRPipeline(renderer);
+const planarReflector = createPlanarReflector(0.044);
+const ambientAudio = createAmbientAudio();
+
+/* ---------- Lighting, Sky & PMREM IBL ---------- */
 let currentMoodKey = 'sunset';
 let currentMood = MOODS[currentMoodKey];
 
@@ -68,47 +79,49 @@ const sunLight = new THREE.DirectionalLight(currentMood.sunColor, currentMood.su
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(2048, 2048);
 Object.assign(sunLight.shadow.camera, { left: -135, right: 135, top: 135, bottom: -135, near: 10, far: 360 });
-sunLight.shadow.bias = -0.0007;
-sunLight.shadow.normalBias = 0.04;
+sunLight.shadow.bias = -0.0006;
+sunLight.shadow.normalBias = 0.035;
 scene.add(sunLight);
 
-// Cool anime bounce fill light from opposite sky hemisphere (keeps shadows luminous violet-blue!)
 const fillLight = new THREE.DirectionalLight(currentMood.fillColor, currentMood.fillIntensity);
 fillLight.position.set(80, 60, 90);
 scene.add(fillLight);
 
-scene.fog = new THREE.Fog(currentMood.fogColor, currentMood.fogNear, currentMood.fogFar);
+scene.fog = new THREE.FogExp2(currentMood.fogColor, currentMood.fogDensity);
 
-const toonGrad = createToonGradient();
-const libs = createMaterialLibrary(toonGrad, currentMood);
+const libs = createMaterialLibrary(currentMood, planarReflector.target, planarReflector.reflMatrix);
+let envRT = null;
+
+function rebuildEnvMap() {
+  if (envRT) envRT.dispose();
+  envRT = bakeSkyEnvMap(renderer, sky.mesh);
+  scene.environment = envRT.texture;
+}
 
 /* ---------- Camera Presets ---------- */
 const CAM_PRESETS = {
   overview: {
-    pos: new THREE.Vector3(78, 46, 86),
+    pos: new THREE.Vector3(78, 44, 84),
     target: new THREE.Vector3(-8, 6, -4),
     fov: 46,
     walk: false,
   },
   shotengai: {
-    // Eye-level on Minamiguchi Shotengai looking NE toward station & sunset glow
-    pos: new THREE.Vector3(-56, 2.0, 64),
-    target: new THREE.Vector3(-12, 5.5, 14),
-    fov: 56,
-    walk: true,
-  },
-  viaduct: {
-    // Standing in station plaza looking NW up at the elevated Keio viaduct & train against sunset clouds
-    pos: new THREE.Vector3(12, 2.1, 18),
-    target: new THREE.Vector3(-38, 9.2, -5),
+    pos: new THREE.Vector3(-56, 1.95, 64),
+    target: new THREE.Vector3(-12, 5.2, 14),
     fov: 55,
     walk: true,
   },
+  viaduct: {
+    pos: new THREE.Vector3(12, 2.05, 18),
+    target: new THREE.Vector3(-38, 8.8, -5),
+    fov: 54,
+    walk: true,
+  },
   alley: {
-    // Eye-level inside narrow Suzunari Yokocho alley looking north toward sunset glow
-    pos: new THREE.Vector3(19.2, 1.85, 42),
-    target: new THREE.Vector3(19.6, 4.4, -22),
-    fov: 58,
+    pos: new THREE.Vector3(19.2, 1.8, 42),
+    target: new THREE.Vector3(19.6, 4.2, -22),
+    fov: 56,
     walk: true,
   },
 };
@@ -117,28 +130,21 @@ const CAM_PRESETS = {
 let city = null;
 let activeData = null;
 let builtinCache = null;
-let navMode = 'orbit'; // 'orbit' | 'walk'
+let navMode = 'orbit';
 let camTween = null;
 
-// Walk mode orientation & movement
 const walkState = {
-  yaw: 0,
-  pitch: 0,
+  yaw: 0, pitch: 0,
   keys: new Set(),
-  joyX: 0,
-  joyY: 0,
-  lookPointer: null,
-  lastX: 0,
-  lastY: 0,
+  joyX: 0, joyY: 0,
+  lookPointer: null, lastX: 0, lastY: 0,
 };
 
 function showToast(msg, duration = 2600) {
   ui.toast.textContent = msg;
   ui.toast.classList.remove('hidden');
   clearTimeout(showToast._t);
-  if (duration > 0) {
-    showToast._t = setTimeout(() => ui.toast.classList.add('hidden'), duration);
-  }
+  if (duration > 0) showToast._t = setTimeout(() => ui.toast.classList.add('hidden'), duration);
 }
 
 /* ---------- Apply Mood ---------- */
@@ -147,7 +153,6 @@ function applyMood(key) {
   currentMood = MOODS[key];
   const m = currentMood;
 
-  renderer.toneMappingExposure = m.exposure;
   sunLight.position.copy(m.sunDir).multiplyScalar(170);
   sunLight.color.setHex(m.sunColor);
   sunLight.intensity = m.sunIntensity;
@@ -160,8 +165,7 @@ function applyMood(key) {
   fillLight.intensity = m.fillIntensity;
 
   scene.fog.color.setHex(m.fogColor);
-  scene.fog.near = m.fogNear;
-  scene.fog.far = m.fogFar;
+  scene.fog.density = m.fogDensity;
 
   sky.uniforms.uTop.value.setHex(m.skyTop);
   sky.uniforms.uMid.value.setHex(m.skyMid);
@@ -170,17 +174,29 @@ function applyMood(key) {
   sky.uniforms.uCloudLit.value.setHex(m.cloudLit);
   sky.uniforms.uSunDir.value.copy(m.sunDir);
 
+  libs.bldUniforms.uSunDirW.value.copy(m.sunDir);
+  libs.bldUniforms.uRimCol.value.setHex(m.rimColor);
+  libs.bldUniforms.uRimStr.value = m.rimStrength;
+  libs.roadUniforms.uSunDirW.value.copy(m.sunDir);
+  libs.roadUniforms.uSunColW.value.setHex(m.sunColor);
+
   libs.skylineMat.color.setHex(m.skylineColor);
   libs.outlineMat.color.setHex(m.outlineColor);
+
   for (const mat of libs.litMaterials) {
-    mat.emissiveIntensity = mat === libs.shopfrontMat ? m.windowGlow * 1.15 : mat === libs.vendEmisMat ? m.lampGlow * 0.75 : m.windowGlow;
+    mat.emissiveIntensity =
+      mat === libs.shopfrontMat ? m.windowGlow * 1.35 : mat === libs.vendEmisMat ? m.lampGlow * 1.05 : m.windowGlow;
   }
   updateSignGlow(m.lampGlow);
 
   if (city) {
-    for (const sp of city.lampSprites) sp.material.opacity = Math.min(1, m.lampGlow * 0.58);
-    city.dustMat.opacity = key === 'bluehour' ? 0.25 : 0.55;
+    for (const sp of city.lampSprites) sp.material.opacity = Math.min(0.85, m.lampGlow * 0.4);
+    for (const pl of city.streetLights) pl.intensity = 16 + m.lampGlow * 14;
+    city.dustMat.opacity = key === 'bluehour' ? 0.22 : 0.48;
   }
+
+  // Re-bake live sunset sky into PMREM IBL so glass windows & wet puddles reflect current mood!
+  rebuildEnvMap();
 
   for (const btn of ui.moodBar.querySelectorAll('.mood-btn')) {
     btn.classList.toggle('active', btn.dataset.mood === key);
@@ -215,7 +231,7 @@ async function loadBuiltin() {
   mountDistrict(builtinCache);
 }
 
-/* ---------- Navigation Mode Switching ---------- */
+/* ---------- Navigation ---------- */
 function syncWalkAnglesFromCamera() {
   const dir = new THREE.Vector3();
   camera.getWorldDirection(dir);
@@ -231,10 +247,10 @@ function setNavMode(mode, keepPos = true) {
 
   if (mode === 'walk') {
     if (!keepPos || camera.position.y > 14) {
-      camera.position.set(-56, 2.0, 64);
-      camera.lookAt(-12, 5.5, 14);
+      camera.position.set(-56, 1.95, 64);
+      camera.lookAt(-12, 5.2, 14);
     } else {
-      camera.position.y = Math.max(1.8, Math.min(camera.position.y, 4.0));
+      camera.position.y = Math.max(1.75, Math.min(camera.position.y, 4.0));
     }
     syncWalkAnglesFromCamera();
   } else {
@@ -248,7 +264,6 @@ function setNavMode(mode, keepPos = true) {
 function goToPreset(name, instant = false) {
   const p = CAM_PRESETS[name];
   if (!p) return;
-
   for (const btn of ui.cameraBar.querySelectorAll('.dock-btn')) {
     btn.classList.toggle('active', btn.dataset.cam === name);
   }
@@ -268,7 +283,6 @@ function goToPreset(name, instant = false) {
   const startTarget = navMode === 'orbit'
     ? controls.target.clone()
     : camera.position.clone().addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 25);
-  const startFov = camera.fov;
 
   camTween = {
     startTime: performance.now(),
@@ -277,22 +291,19 @@ function goToPreset(name, instant = false) {
     endPos: p.pos.clone(),
     startTarget,
     endTarget: p.target.clone(),
-    startFov,
+    startFov: camera.fov,
     endFov: p.fov,
     endWalk: p.walk,
   };
 }
 
-/* ---------- Walk Input (Mobile Touch + Desktop WASD) ---------- */
+/* ---------- Walk Input ---------- */
 window.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
-  if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
-    walkState.keys.add(k);
-  }
+  if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) walkState.keys.add(k);
 });
 window.addEventListener('keyup', (e) => walkState.keys.delete(e.key.toLowerCase()));
 
-// Look around by dragging canvas in walk mode
 ui.canvas.addEventListener('pointerdown', (e) => {
   if (navMode !== 'walk') return;
   walkState.lookPointer = e.pointerId;
@@ -312,11 +323,9 @@ window.addEventListener('pointerup', (e) => {
   if (e.pointerId === walkState.lookPointer) walkState.lookPointer = null;
 });
 
-// Virtual joystick for phone thumb movement
 const joyBase = ui.joystick.querySelector('.joy-base');
 let joyPointer = null;
 let joyCenter = { x: 0, y: 0 };
-
 joyBase.addEventListener('pointerdown', (e) => {
   e.stopPropagation();
   joyPointer = e.pointerId;
@@ -328,8 +337,7 @@ joyBase.addEventListener('pointermove', (e) => {
   if (e.pointerId !== joyPointer) return;
   e.stopPropagation();
   const maxR = 34;
-  let dx = e.clientX - joyCenter.x;
-  let dy = e.clientY - joyCenter.y;
+  let dx = e.clientX - joyCenter.x, dy = e.clientY - joyCenter.y;
   const dist = Math.hypot(dx, dy);
   if (dist > maxR) { dx = (dx / dist) * maxR; dy = (dy / dist) * maxR; }
   ui.joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
@@ -339,8 +347,7 @@ joyBase.addEventListener('pointermove', (e) => {
 function resetJoy(e) {
   if (e.pointerId !== joyPointer) return;
   joyPointer = null;
-  walkState.joyX = 0;
-  walkState.joyY = 0;
+  walkState.joyX = walkState.joyY = 0;
   ui.joyKnob.style.transform = 'translate(0px, 0px)';
 }
 joyBase.addEventListener('pointerup', resetJoy);
@@ -356,10 +363,15 @@ ui.moodBar.addEventListener('click', (e) => {
   const btn = e.target.closest('.mood-btn');
   if (btn) {
     applyMood(btn.dataset.mood);
-    if (city) {
-      ui.meta.textContent = `${city.stats.core} 栋建筑 · ${currentMood.label}`;
-    }
+    if (city) ui.meta.textContent = `${city.stats.core} 栋建筑 · ${currentMood.label}`;
   }
+});
+
+ui.btnAudio.addEventListener('click', () => {
+  const next = !ambientAudio.isEnabled();
+  ambientAudio.setEnabled(next);
+  ui.btnAudio.textContent = next ? '音效·开' : '音效';
+  showToast(next ? '已开启程序化黄昏环境音（晚风 + 电车铁轨声）' : '已静音');
 });
 
 ui.btnMode.addEventListener('click', () => {
@@ -375,6 +387,18 @@ function toggleDrawer(force) {
 ui.btnDrawer.addEventListener('click', () => toggleDrawer());
 ui.btnCloseDrawer.addEventListener('click', () => toggleDrawer(false));
 
+ui.chkBloom.addEventListener('change', () => {
+  renderer.toneMapping = ui.chkBloom.checked ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = currentMood.exposure;
+});
+ui.chkWet.addEventListener('change', () => {
+  libs.roadUniforms.uWetness.value = ui.chkWet.checked ? 0.78 : 0.0;
+  libs.roadUniforms.uReflOn.value = ui.chkWet.checked ? 1.0 : 0.0;
+});
+ui.chkAO.addEventListener('change', () => {
+  libs.bldUniforms.uAOOn.value = ui.chkAO.checked ? 1.0 : 0.0;
+  libs.bldUniforms.uRimStr.value = ui.chkAO.checked ? currentMood.rimStrength : 0.0;
+});
 ui.chkOutlines.addEventListener('change', () => {
   if (city) city.outlinesGroup.visible = ui.chkOutlines.checked;
 });
@@ -405,7 +429,7 @@ document.querySelector('.preset-grid').addEventListener('click', async (e) => {
     goToPreset('overview');
     showToast(`加载完成：${data.meta.name}（${city.stats.core} 栋建筑）`);
   } catch (err) {
-    showToast(`OSM 拉取失败（可能被限流或离线）：${err.message}`, 3600);
+    showToast(`OSM 拉取失败：${err.message}`, 3600);
   }
 });
 
@@ -414,17 +438,19 @@ ui.btnExport.addEventListener('click', () => {
   const blob = new Blob([JSON.stringify(activeData)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `${(activeData.meta?.source || 'district')}.json`;
+  a.download = `${activeData.meta?.source || 'district'}.json`;
   a.click();
   URL.revokeObjectURL(a.href);
-  showToast('已导出 JSON，可直接用 scripts/blender_import.py 导入 Blender');
+  showToast('已导出 JSON，可用 scripts/blender_import.py 导入 Blender');
 });
 
 /* ---------- Resize ---------- */
 function resize() {
-  const w = window.innerWidth;
-  const h = window.innerHeight;
+  const w = window.innerWidth, h = window.innerHeight;
+  const dpr = Math.min(window.devicePixelRatio, 2);
+  renderer.setPixelRatio(dpr);
   renderer.setSize(w, h, false);
+  hdrPipeline.setSize(w, h, dpr);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
@@ -444,7 +470,12 @@ function animate(now) {
   const elapsed = now / 1000;
 
   sky.uniforms.uTime.value = elapsed;
-  if (city) city.update(dt, elapsed);
+  libs.roadUniforms.uTime.value = elapsed;
+  if (city) {
+    city.update(dt, elapsed);
+    const ti = city.getTrainInfo(camera.position);
+    ambientAudio.update(dt, ti.dist, ti.visible);
+  }
 
   if (camTween) {
     const k = Math.min(1, (now - camTween.startTime) / camTween.dur);
@@ -466,8 +497,7 @@ function animate(now) {
     euler.set(walkState.pitch, walkState.yaw, 0, 'YXZ');
     camera.quaternion.setFromEuler(euler);
 
-    let fwd = walkState.joyY;
-    let strafe = walkState.joyX;
+    let fwd = walkState.joyY, strafe = walkState.joyX;
     if (walkState.keys.has('w') || walkState.keys.has('arrowup')) fwd += 1;
     if (walkState.keys.has('s') || walkState.keys.has('arrowdown')) fwd -= 1;
     if (walkState.keys.has('d') || walkState.keys.has('arrowright')) strafe += 1;
@@ -481,17 +511,30 @@ function animate(now) {
       camera.position.addScaledVector(moveRight, strafe * speed);
       camera.position.x = THREE.MathUtils.clamp(camera.position.x, -122, 122);
       camera.position.z = THREE.MathUtils.clamp(camera.position.z, -122, 122);
-      camera.position.y = 2.0;
+      camera.position.y = 1.95;
     }
   } else {
     controls.update();
   }
 
-  renderer.render(scene, camera);
+  // Real-Time Planar Reflection Pass (only when wet road enabled and camera isn't high overhead)
+  if (city && ui.chkWet.checked && camera.position.y < 65) {
+    const ok = planarReflector.render(renderer, scene, camera, [city.roadsGroup], 0.42);
+    libs.roadUniforms.uReflOn.value = ok ? 1.0 : 0.0;
+  } else {
+    libs.roadUniforms.uReflOn.value = 0.0;
+  }
+
+  // Render HDR Scene + Multi-Pass Bloom + AgX Tone Mapping
+  hdrPipeline.render(scene, camera, currentMood.sunDir, {
+    bloomEnabled: ui.chkBloom.checked,
+    bloomStrength: currentMood.bloomStrength,
+    exposure: currentMood.exposure,
+    sunColor: currentMood.sunColor,
+  });
 }
 
 /* ---------- Boot ---------- */
-applyMood('sunset');
 loadBuiltin().then(() => {
   goToPreset('overview', true);
   requestAnimationFrame(animate);
