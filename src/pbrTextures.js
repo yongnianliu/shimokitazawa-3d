@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 
 /* =========================================================
- *  Saltline-inspired Procedural PBR Texture Generator
- *  Generates paired Albedo + Sobel NormalMap + RoughnessMap + EmissiveMap
- *  100% math/canvas, 0 KB external image files.
+ *  Procedural PBR Texture Generator (v3 — Cinema Japanese Detail)
+ *  Paired Albedo + Sobel NormalMap + RoughnessMap + EmissiveMap
+ *  0 KB external images — 100% math + Canvas2D
  * ========================================================= */
 
 function hash2(x, y) {
@@ -38,7 +38,6 @@ function seededRng(seed) {
   };
 }
 
-/* ---------- Heightfield -> Sobel NormalMap DataTexture ---------- */
 function heightToNormalTexture(heights, W, H, strength = 4.0) {
   const data = new Uint8Array(W * H * 4);
   for (let y = 0; y < H; y++) {
@@ -75,46 +74,46 @@ function wrapCanvasTex(canvas, isColor = true) {
   return tex;
 }
 
-/* ---------- Building Facade PBR Set (Albedo + Normal + Roughness + Emissive) ---------- */
+/* ---------- Building Facade PBR Set ---------- */
 export const FACADE_STYLES = {
   cream_tile: {
-    wall: [232, 221, 202],
-    trim: [198, 185, 166],
-    frame: [48, 42, 50],
+    wall: [226, 215, 196],
+    trim: [192, 180, 162],
+    frame: [44, 38, 46],
     tileW: 24, tileH: 12,
-    grime: 0.22,
+    grime: 0.28,
     cols: 5, balcony: true, seed: 101,
   },
   warm_plaster: {
-    wall: [228, 206, 190],
-    trim: [194, 168, 152],
-    frame: [52, 40, 48],
+    wall: [222, 198, 182],
+    trim: [186, 160, 145],
+    frame: [48, 38, 46],
     tileW: 64, tileH: 64,
-    grime: 0.28,
+    grime: 0.34,
     cols: 4, balcony: true, seed: 202,
   },
   shibuya_concrete: {
-    wall: [198, 202, 212],
-    trim: [154, 160, 174],
-    frame: [38, 42, 56],
+    wall: [188, 192, 204],
+    trim: [146, 152, 166],
+    frame: [34, 38, 52],
     tileW: 64, tileH: 32,
-    grime: 0.25,
+    grime: 0.32,
     cols: 5, balcony: false, seed: 303,
   },
   timber_retro: {
-    wall: [192, 154, 120],
-    trim: [134, 98, 72],
-    frame: [48, 34, 28],
+    wall: [184, 146, 114],
+    trim: [126, 92, 68],
+    frame: [44, 31, 26],
     tileW: 128, tileH: 10,
-    grime: 0.26,
+    grime: 0.30,
     cols: 4, balcony: true, seed: 404,
   },
   terracotta_brick: {
-    wall: [194, 128, 108],
-    trim: [152, 98, 84],
-    frame: [46, 34, 40],
+    wall: [186, 120, 102],
+    trim: [144, 92, 78],
+    frame: [42, 30, 36],
     tileW: 28, tileH: 12,
-    grime: 0.26,
+    grime: 0.32,
     cols: 4, balcony: false, seed: 505,
   },
 };
@@ -131,7 +130,6 @@ export function generateFacadePBR(cfg) {
   const gE = cEmis.getContext('2d');
   const rnd = seededRng(cfg.seed);
 
-  // 1. Base procedural wall texture with micro-grain + mortar seams + weathering streaks
   const imgD = gD.createImageData(W, H);
   const imgR = gR.createImageData(W, H);
   const heights = new Float32Array(W * H);
@@ -139,35 +137,34 @@ export function generateFacadePBR(cfg) {
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       const u = x / W, v = y / H;
-      const nFine = smoothNoise(u * 64 + cfg.seed, v * 64);
+      const nFine = smoothNoise(u * 72 + cfg.seed, v * 72);
       const nMed = fbm(u * 10 + cfg.seed * 0.1, v * 10, 3);
-      const streak = fbm(u * 26 + cfg.seed * 0.3, v * 4.5, 3);
+      const streak = fbm(u * 28 + cfg.seed * 0.3, v * 4.2, 3);
 
-      // Brick / ceramic tile / concrete panel mortar seam
       const rowIdx = Math.floor(y / cfg.tileH);
       const xOff = (rowIdx % 2) * (cfg.tileW * 0.5);
       const inHSeam = (y % cfg.tileH) < 2;
       const inVSeam = ((x + xOff) % cfg.tileW) < 2;
       const seam = (inHSeam || inVSeam) ? 1.0 : 0.0;
 
-      // Subtle weathering / patina variation
-      const wear = (nMed - 0.5) * 24 - Math.max(0, streak - 0.55) * 48 * cfg.grime;
+      // Subtle per-tile tonal variation makes brick & ceramic walls look genuinely photographed!
+      const tileTone = (hash2(Math.floor((x + xOff) / cfg.tileW), rowIdx) - 0.5) * (cfg.tileW <= 32 ? 16 : 6);
+      const wear = (nMed - 0.5) * 28 - Math.max(0, streak - 0.52) * 56 * cfg.grime;
       const grain = (nFine - 0.5) * 14;
-      const seamDark = seam * -24;
+      const seamDark = seam * -28;
 
       const idx = (y * W + x) * 4;
-      imgD.data[idx] = Math.max(0, Math.min(255, cfg.wall[0] + wear + grain + seamDark));
-      imgD.data[idx + 1] = Math.max(0, Math.min(255, cfg.wall[1] + wear + grain + seamDark));
-      imgD.data[idx + 2] = Math.max(0, Math.min(255, cfg.wall[2] + wear + grain + seamDark));
+      imgD.data[idx] = Math.max(0, Math.min(255, cfg.wall[0] + wear + grain + seamDark + tileTone));
+      imgD.data[idx + 1] = Math.max(0, Math.min(255, cfg.wall[1] + wear + grain + seamDark + tileTone));
+      imgD.data[idx + 2] = Math.max(0, Math.min(255, cfg.wall[2] + wear + grain + seamDark + tileTone));
       imgD.data[idx + 3] = 255;
 
-      // Wall roughness: ceramic tile slightly satin (0.62), plaster/concrete rougher (0.84)
-      const baseRough = cfg.tileW <= 28 ? 0.64 : 0.82;
-      const rv = Math.max(0, Math.min(255, (baseRough + seam * 0.14 + (nFine - 0.5) * 0.12) * 255));
+      const baseRough = cfg.tileW <= 28 ? 0.62 : 0.84;
+      const rv = Math.max(0, Math.min(255, (baseRough + seam * 0.15 + (nFine - 0.5) * 0.14) * 255));
       imgR.data[idx] = imgR.data[idx + 1] = imgR.data[idx + 2] = rv;
       imgR.data[idx + 3] = 255;
 
-      heights[y * W + x] = 0.68 - seam * 0.28 + nFine * 0.10 + nMed * 0.08;
+      heights[y * W + x] = 0.68 - seam * 0.32 + nFine * 0.10 + nMed * 0.08;
     }
   }
   gD.putImageData(imgD, 0, 0);
@@ -176,7 +173,6 @@ export function generateFacadePBR(cfg) {
   gE.fillStyle = '#000000';
   gE.fillRect(0, 0, W, H);
 
-  // Helper to paint heights in a rectangle (recessed windows / raised sills)
   const setHeightRect = (rx, ry, rw, rh, val) => {
     const x0 = Math.max(0, Math.floor(rx)), x1 = Math.min(W, Math.ceil(rx + rw));
     const y0 = Math.max(0, Math.floor(ry)), y1 = Math.min(H, Math.ceil(ry + rh));
@@ -185,7 +181,6 @@ export function generateFacadePBR(cfg) {
     }
   };
 
-  // 2. Paint 4 floors of recessed architectural windows, sills, rain streaks, balconies
   const rows = 4;
   const cols = cfg.cols;
   const rowH = H / rows;
@@ -196,14 +191,17 @@ export function generateFacadePBR(cfg) {
   for (let r = 0; r < rows; r++) {
     const y0 = r * rowH;
 
-    // Protruding concrete floor cornice slab
+    // Protruding floor slab with soft shadow gradient below
     gD.fillStyle = trimRGB;
-    gD.fillRect(0, y0, W, 12);
-    gD.fillStyle = 'rgba(30, 20, 38, 0.24)';
-    gD.fillRect(0, y0 + 12, W, 9);
-    gR.fillStyle = 'rgb(215,215,215)';
-    gR.fillRect(0, y0, W, 12);
-    setHeightRect(0, y0, W, 12, 0.94);
+    gD.fillRect(0, y0, W, 11);
+    const slabSh = gD.createLinearGradient(0, y0 + 11, 0, y0 + 25);
+    slabSh.addColorStop(0, 'rgba(26, 16, 36, 0.34)');
+    slabSh.addColorStop(1, 'rgba(26, 16, 36, 0.0)');
+    gD.fillStyle = slabSh;
+    gD.fillRect(0, y0 + 11, W, 14);
+    gR.fillStyle = 'rgb(218,218,218)';
+    gR.fillRect(0, y0, W, 11);
+    setHeightRect(0, y0, W, 11, 0.94);
 
     for (let c = 0; c < cols; c++) {
       const padX = colW * 0.20;
@@ -212,65 +210,70 @@ export function generateFacadePBR(cfg) {
       const wy = y0 + 27;
       const wh = rowH - 50;
 
-      // Subtle rain-stain drips under both ends of the window sill (huge realism boost!)
-      const stainGrad = gD.createLinearGradient(0, wy + wh + 6, 0, wy + wh + 28);
-      stainGrad.addColorStop(0, 'rgba(42, 30, 38, 0.28)');
-      stainGrad.addColorStop(1, 'rgba(42, 30, 38, 0.0)');
+      // Subtle rain-stain drips under both ends of the window sill
+      const stainGrad = gD.createLinearGradient(0, wy + wh + 6, 0, wy + wh + 30);
+      stainGrad.addColorStop(0, 'rgba(38, 26, 36, 0.32)');
+      stainGrad.addColorStop(1, 'rgba(38, 26, 36, 0.0)');
       gD.fillStyle = stainGrad;
-      gD.fillRect(wx - 4, wy + wh + 6, 8, 22);
-      gD.fillRect(wx + ww - 4, wy + wh + 6, 8, 22);
+      gD.fillRect(wx - 4, wy + wh + 6, 8, 24);
+      gD.fillRect(wx + ww - 4, wy + wh + 6, 8, 24);
 
       // Recessed window frame
       gD.fillStyle = frameRGB;
       gD.fillRect(wx - 4, wy - 4, ww + 8, wh + 8);
       gR.fillStyle = 'rgb(95,95,95)';
       gR.fillRect(wx - 4, wy - 4, ww + 8, wh + 8);
-      setHeightRect(wx - 4, wy - 4, ww + 8, wh + 8, 0.32);
+      setHeightRect(wx - 4, wy - 4, ww + 8, wh + 8, 0.30);
 
-      // Deeply recessed glass pane -> ULTRA-LOW ROUGHNESS (0.07) so PMREM sunset sky reflects!
-      const lit = rnd() < 0.34;
+      const lit = rnd() < 0.30;
       setHeightRect(wx, wy, ww, wh, 0.14);
-      gR.fillStyle = 'rgb(18,18,18)'; // glossy reflective glass!
+      gR.fillStyle = 'rgb(16,16,16)';
       gR.fillRect(wx, wy, ww, wh);
 
       if (lit) {
-        // Warm tungsten apartment/shop interior with subtle ceiling/curtain gradient
-        const warmCols = ['#ffd07a', '#ffba63', '#ffe5a8', '#ffa860'];
+        const warmCols = ['#ffca6e', '#ffb359', '#ffe09c', '#ffa358'];
         const col = warmCols[(rnd() * warmCols.length) | 0];
         const ig = gD.createLinearGradient(wx, wy, wx, wy + wh);
-        ig.addColorStop(0, '#fff4cf');
-        ig.addColorStop(0.55, col);
-        ig.addColorStop(1, '#d97b43');
+        ig.addColorStop(0, '#fff2c4');
+        ig.addColorStop(0.5, col);
+        ig.addColorStop(1, '#a85a32');
         gD.fillStyle = ig;
         gD.fillRect(wx, wy, ww, wh);
 
-        // Subtle interior curtain/furniture silhouette
-        if (rnd() < 0.55) {
-          gD.fillStyle = 'rgba(72, 38, 34, 0.22)';
-          gD.fillRect(wx, wy, ww * 0.24, wh);
+        // Interior curtains / room depth shading
+        if (rnd() < 0.65) {
+          gD.fillStyle = 'rgba(56, 28, 30, 0.32)';
+          gD.fillRect(wx, wy, ww * 0.26, wh);
+          gD.fillRect(wx + ww * 0.80, wy, ww * 0.20, wh);
         }
+        // Subtle ceiling shadow at very top of glass
+        gD.fillStyle = 'rgba(42, 22, 24, 0.25)';
+        gD.fillRect(wx, wy, ww, wh * 0.16);
 
-        // Emissive map (feeds directly into HDR Bloom!)
         const eg = gE.createLinearGradient(wx, wy, wx, wy + wh);
-        eg.addColorStop(0, '#ffe8b0');
-        eg.addColorStop(1, col);
+        eg.addColorStop(0, '#ffe29e');
+        eg.addColorStop(0.6, col);
+        eg.addColorStop(1, '#7a3c1c');
         gE.fillStyle = eg;
         gE.fillRect(wx, wy, ww, wh);
+        if (rnd() < 0.65) {
+          gE.fillStyle = 'rgba(0,0,0,0.55)';
+          gE.fillRect(wx, wy, ww * 0.24, wh);
+        }
       } else {
-        // Dark reflective twilight glass (lets PMREM sky reflection dominate!)
         const gg = gD.createLinearGradient(wx, wy, wx, wy + wh);
-        gg.addColorStop(0, '#2a3359');
-        gg.addColorStop(0.6, '#483f63');
-        gg.addColorStop(1, '#7a525e');
+        gg.addColorStop(0, '#222b4d');
+        gg.addColorStop(0.6, '#3e3859');
+        gg.addColorStop(1, '#6e4957');
         gD.fillStyle = gg;
         gD.fillRect(wx, wy, ww, wh);
 
-        // Subtle venetian blinds / interior depth lines
-        gD.fillStyle = 'rgba(20, 16, 30, 0.35)';
-        gD.fillRect(wx, wy, ww, wh * 0.28);
+        // Interior blinds / room depth
+        gD.fillStyle = 'rgba(16, 14, 28, 0.42)';
+        gD.fillRect(wx, wy, ww, wh * 0.32);
       }
 
-      // Crisp aluminum mullions
+      // Mullions
       gD.fillStyle = frameRGB;
       gD.fillRect(wx + ww * 0.48, wy, 3, wh);
       gD.fillRect(wx, wy + wh * 0.58, ww, 3);
@@ -279,20 +282,16 @@ export function generateFacadePBR(cfg) {
       gE.fillRect(wx, wy + wh * 0.58, ww, 3);
       setHeightRect(wx + ww * 0.48, wy, 3, wh, 0.38);
 
-      // Japanese balcony railing
       if (cfg.balcony) {
         const ry = wy + wh - 15;
         gD.fillStyle = frameRGB;
         gD.fillRect(wx - 7, ry, ww + 14, 4);
-        for (let bx = wx - 5; bx <= wx + ww + 5; bx += 10) {
-          gD.fillRect(bx, ry, 2, 18);
-        }
+        for (let bx = wx - 5; bx <= wx + ww + 5; bx += 10) gD.fillRect(bx, ry, 2, 18);
         gE.fillStyle = '#000000';
         gE.fillRect(wx - 7, ry, ww + 14, 4);
         setHeightRect(wx - 7, ry, ww + 14, 4, 0.88);
       }
 
-      // Protruding concrete window sill
       gD.fillStyle = trimRGB;
       gD.fillRect(wx - 6, wy + wh + 2, ww + 12, 6);
       setHeightRect(wx - 6, wy + wh + 2, ww + 12, 6, 0.92);
@@ -303,11 +302,11 @@ export function generateFacadePBR(cfg) {
     map: wrapCanvasTex(cDiff, true),
     roughnessMap: wrapCanvasTex(cRough, false),
     emissiveMap: wrapCanvasTex(cEmis, true),
-    normalMap: heightToNormalTexture(heights, W, H, 3.8),
+    normalMap: heightToNormalTexture(heights, W, H, 4.0),
   };
 }
 
-/* ---------- 1F Japanese Shopfront PBR Set ---------- */
+/* ---------- Realistic Detailed 1F Japanese Storefront PBR (No Flat Orange Wall!) ---------- */
 export function generateShopfrontPBR() {
   const W = 512, H = 256;
   const cDiff = document.createElement('canvas');
@@ -318,57 +317,139 @@ export function generateShopfrontPBR() {
   const gD = cDiff.getContext('2d');
   const gR = cRough.getContext('2d');
   const gE = cEmis.getContext('2d');
-  const heights = new Float32Array(W * H).fill(0.75);
+  const heights = new Float32Array(W * H).fill(0.78);
 
-  // Dark wood / stone storefront surround
-  gD.fillStyle = '#3d2f2e';
+  // Dark weathered timber / stone facade frame
+  gD.fillStyle = '#332729';
   gD.fillRect(0, 0, W, H);
-  gR.fillStyle = 'rgb(180,180,180)';
+  gR.fillStyle = 'rgb(190,190,190)';
   gR.fillRect(0, 0, W, H);
   gE.fillStyle = '#000000';
   gE.fillRect(0, 0, W, H);
 
-  // Lower stone plinth
-  gD.fillStyle = '#52484c';
-  gD.fillRect(0, H - 34, W, 34);
+  // Subtle vertical cedar wood planks on wainscot & pilasters
+  for (let x = 0; x < W; x += 12) {
+    gD.fillStyle = x % 24 === 0 ? 'rgba(255,220,190,0.05)' : 'rgba(0,0,0,0.12)';
+    gD.fillRect(x, 0, 10, H);
+  }
 
-  // Warm illuminated display windows + sliding timber door
-  const panes = [[22, 30, 260, 186], [306, 30, 182, 214]];
-  for (const [x, y, w, h] of panes) {
-    const grad = gD.createLinearGradient(x, y, x, y + h);
-    grad.addColorStop(0, '#fff4cf');
-    grad.addColorStop(0.55, '#ffbe6b');
-    grad.addColorStop(1, '#c97442');
-    gD.fillStyle = grad;
+  // Lower stone/tile kickplate plinth (grounds the storefront!)
+  gD.fillStyle = '#473e44';
+  gD.fillRect(0, H - 58, W, 58);
+  gD.fillStyle = '#261f24';
+  gD.fillRect(0, H - 62, W, 4);
+  for (let x = 0; x < W; x += 32) {
+    gD.fillStyle = 'rgba(0,0,0,0.18)';
+    gD.fillRect(x, H - 58, 2, 58);
+  }
+
+  // Upper dark lintel fascia
+  gD.fillStyle = '#282026';
+  gD.fillRect(0, 0, W, 30);
+
+  // Two distinct storefront openings: Left display window (with wainscot below) + Right glass sliding door
+  const openings = [
+    { x: 24, y: 36, w: 268, h: 152, door: false },
+    { x: 318, y: 36, w: 168, h: 210, door: true },
+  ];
+
+  for (const op of openings) {
+    const { x, y, w, h, door } = op;
+
+    // Deep warm interior backdrop (darker at ceiling & floor, warmest near center pendant lamps!)
+    const bg = gD.createLinearGradient(x, y, x, y + h);
+    bg.addColorStop(0, '#4f2c24');
+    bg.addColorStop(0.28, '#c97a42');
+    bg.addColorStop(0.55, '#f2b15c');
+    bg.addColorStop(0.85, '#8c4829');
+    bg.addColorStop(1, '#3b201c');
+    gD.fillStyle = bg;
     gD.fillRect(x, y, w, h);
 
-    // Warm interior pendant lights + silhouette shelves
-    gD.fillStyle = '#fffce0';
+    // Warm glowing interior pendant lamp pools (real focal highlights!)
+    const lamps = door ? [0.5] : [0.28, 0.72];
+    for (const lxFrac of lamps) {
+      const lx = x + w * lxFrac;
+      const ly = y + 38;
+      // Lamp cord
+      gD.fillStyle = '#24181a';
+      gD.fillRect(lx - 1, y, 2, 30);
+      // Warm radial light halo on interior back wall
+      const rg = gD.createRadialGradient(lx, ly + 8, 4, lx, ly + 18, 72);
+      rg.addColorStop(0, 'rgba(255, 246, 205, 0.95)');
+      rg.addColorStop(0.35, 'rgba(255, 190, 96, 0.55)');
+      rg.addColorStop(1, 'rgba(255, 140, 60, 0.0)');
+      gD.fillStyle = rg;
+      gD.fillRect(x, y, w, h);
+
+      // Emissive halo (soft localized glow, NOT solid flat orange!)
+      const eg = gE.createRadialGradient(lx, ly + 8, 4, lx, ly + 22, 86);
+      eg.addColorStop(0, 'rgba(255, 238, 178, 0.92)');
+      eg.addColorStop(0.42, 'rgba(235, 152, 72, 0.48)');
+      eg.addColorStop(1, 'rgba(110, 56, 28, 0.10)');
+      gE.fillStyle = eg;
+      gE.fillRect(x, y, w, h);
+
+      // Lamp shade silhouette
+      gD.fillStyle = '#332426';
+      gD.beginPath();
+      gD.moveTo(lx - 12, ly);
+      gD.lineTo(lx + 12, ly);
+      gD.lineTo(lx + 6, ly - 10);
+      gD.lineTo(lx - 6, ly - 10);
+      gD.closePath();
+      gD.fill();
+    }
+
+    // Interior storytelling silhouettes: shelves, clothing rack / coffee counter, café stools
+    gD.fillStyle = 'rgba(46, 24, 24, 0.52)';
+    if (!door) {
+      // Display counter + mugs/books silhouettes
+      gD.fillRect(x, y + h - 42, w, 42);
+      gD.fillRect(x + 18, y + h - 78, 46, 36);
+      gD.fillRect(x + 92, y + h - 66, 62, 24);
+      gD.fillRect(x + 184, y + h - 84, 52, 42);
+      // Hanging noren curtain cloth at top of window
+      gD.fillStyle = 'rgba(54, 42, 66, 0.65)';
+      gD.fillRect(x, y, w, 24);
+      gE.fillStyle = 'rgba(0, 0, 0, 0.68)';
+      gE.fillRect(x, y, w, 24);
+      gE.fillRect(x, y + h - 40, w, 40);
+    } else {
+      // Sliding door horizontal transom bar + wooden handle
+      gD.fillStyle = '#2d2022';
+      gD.fillRect(x, y + h * 0.52, w, 7);
+      gD.fillRect(x + w * 0.48, y, 6, h);
+      gD.fillStyle = '#c9a675';
+      gD.fillRect(x + w * 0.41, y + h * 0.46, 4, 24);
+      gE.fillStyle = '#000000';
+      gE.fillRect(x, y + h * 0.52, w, 7);
+      gE.fillRect(x + w * 0.48, y, 6, h);
+    }
+
+    // Crisp vertical window mullions
+    gD.fillStyle = '#2d2022';
+    gD.fillRect(x + w * 0.33, y, 4, h);
+    gD.fillRect(x + w * 0.67, y, 4, h);
+    gE.fillStyle = '#000000';
+    gE.fillRect(x + w * 0.33, y, 4, h);
+    gE.fillRect(x + w * 0.67, y, 4, h);
+
+    // Subtle twilight glass reflection diagonal streak
+    gD.fillStyle = 'rgba(185, 195, 240, 0.14)';
     gD.beginPath();
-    gD.arc(x + w * 0.35, y + 34, 14, 0, Math.PI * 2);
-    gD.arc(x + w * 0.72, y + 34, 12, 0, Math.PI * 2);
+    gD.moveTo(x + w * 0.1, y);
+    gD.lineTo(x + w * 0.28, y);
+    gD.lineTo(x + w * 0.05, y + h);
+    gD.lineTo(x, y + h);
+    gD.closePath();
     gD.fill();
 
-    gD.fillStyle = 'rgba(72, 38, 32, 0.32)';
-    gD.fillRect(x, y + h * 0.68, w, 14);
-    gD.fillRect(x + w * 0.48, y, 5, h);
-
-    // Glossy shop glass roughness
-    gR.fillStyle = 'rgb(16,16,16)';
+    // Glossy display glass roughness (0.08) + recessed height
+    gR.fillStyle = 'rgb(20,20,20)';
     gR.fillRect(x, y, w, h);
-
-    // Emissive glow
-    const eg = gE.createLinearGradient(x, y, x, y + h);
-    eg.addColorStop(0, '#ffeec2');
-    eg.addColorStop(0.7, '#ffaa52');
-    eg.addColorStop(1, '#b85f2c');
-    gE.fillStyle = eg;
-    gE.fillRect(x, y, w, h);
-    gE.fillStyle = '#000000';
-    gE.fillRect(x + w * 0.48, y, 5, h);
-
     for (let yy = y; yy < y + h; yy++) {
-      for (let xx = x; xx < x + w; xx++) heights[yy * W + xx] = 0.2;
+      for (let xx = x; xx < x + w; xx++) heights[yy * W + xx] = 0.18;
     }
   }
 
@@ -376,11 +457,62 @@ export function generateShopfrontPBR() {
     map: wrapCanvasTex(cDiff, true),
     roughnessMap: wrapCanvasTex(cRough, false),
     emissiveMap: wrapCanvasTex(cEmis, true),
-    normalMap: heightToNormalTexture(heights, W, H, 3.2),
+    normalMap: heightToNormalTexture(heights, W, H, 3.4),
   };
 }
 
-/* ---------- Asphalt Micro-Grain Normal + Albedo + Puddle Noise ---------- */
+/* ---------- Striped Weathered Japanese Canvas Awning PBR ---------- */
+export function generateAwningMaterials() {
+  const palettes = [
+    ['#b83d33', '#efe2c8'], // classic red & cream
+    ['#2b5d6e', '#eee4cf'], // teal & cream
+    ['#c47829', '#f2e5cb'], // ochre & cream
+    ['#3c6648', '#ece0c6'], // matcha green & cream
+    ['#8a3344', '#ebd9c3'], // burgundy & cream
+    ['#32426b', '#ebe2cf'], // indigo & cream
+  ];
+
+  // Shared cloth rib normal map
+  const W = 128, H = 128;
+  const heights = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const rib = Math.sin((x / W) * Math.PI * 16) * 0.5 + 0.5;
+      const weave = hash2(x, y) * 0.25;
+      heights[y * W + x] = rib * 0.75 + weave;
+    }
+  }
+  const normalMap = heightToNormalTexture(heights, W, H, 2.2);
+
+  return palettes.map(([cA, cB]) => {
+    const c = document.createElement('canvas');
+    c.width = c.height = W;
+    const g = c.getContext('2d');
+    const stripes = 8;
+    const sw = W / stripes;
+    for (let i = 0; i < stripes; i++) {
+      g.fillStyle = i % 2 === 0 ? cA : cB;
+      g.fillRect(i * sw, 0, sw, H);
+    }
+    // Weathering grime gradient toward front edge & subtle sun fade
+    const grad = g.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, 'rgba(35, 22, 26, 0.22)');
+    grad.addColorStop(0.5, 'rgba(255, 235, 210, 0.04)');
+    grad.addColorStop(1, 'rgba(28, 18, 22, 0.30)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, W, H);
+
+    return new THREE.MeshStandardMaterial({
+      map: wrapCanvasTex(c, true),
+      normalMap,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      roughness: 0.82,
+      metalness: 0.02,
+    });
+  });
+}
+
+/* ---------- Asphalt Micro-Grain + Tar Cracks PBR ---------- */
 export function generateAsphaltPBR() {
   const W = 256, H = 256;
   const cDiff = document.createElement('canvas');
@@ -393,21 +525,23 @@ export function generateAsphaltPBR() {
     for (let x = 0; x < W; x++) {
       const u = x / W, v = y / H;
       const g1 = hash2(x * 1.3, y * 1.3);
-      const g2 = fbm(u * 12, v * 12, 4);
-      const base = 76 + g2 * 28 + (g1 - 0.5) * 26;
+      const g2 = fbm(u * 10, v * 10, 4);
+      const crackN = Math.abs(fbm(u * 6 + 4.1, v * 6 + 2.3, 3) - 0.5);
+      const crack = crackN < 0.016 ? -22 : 0;
+      const base = 84 + g2 * 30 + (g1 - 0.5) * 30 + crack;
       const i = (y * W + x) * 4;
-      imgD.data[i] = Math.min(255, base * 0.98);
-      imgD.data[i + 1] = Math.min(255, base * 0.96);
-      imgD.data[i + 2] = Math.min(255, base * 1.06);
+      imgD.data[i] = Math.max(0, Math.min(255, base * 0.98));
+      imgD.data[i + 1] = Math.max(0, Math.min(255, base * 0.96));
+      imgD.data[i + 2] = Math.max(0, Math.min(255, base * 1.05));
       imgD.data[i + 3] = 255;
-      heights[y * W + x] = g2 * 0.55 + g1 * 0.45;
+      heights[y * W + x] = g2 * 0.52 + g1 * 0.48 + (crack < 0 ? -0.35 : 0);
     }
   }
   gD.putImageData(imgD, 0, 0);
   const map = wrapCanvasTex(cDiff, true);
-  map.repeat.set(3, 3);
-  const normalMap = heightToNormalTexture(heights, W, H, 2.6);
-  normalMap.repeat.set(3, 3);
+  map.repeat.set(2.5, 2.5);
+  const normalMap = heightToNormalTexture(heights, W, H, 3.0);
+  normalMap.repeat.set(2.5, 2.5);
   return { map, normalMap };
 }
 
@@ -425,19 +559,20 @@ export function generateSidewalkPBR() {
       const u = x / W, v = y / H;
       const n = fbm(u * 10 + 5, v * 10 + 3, 3);
       const seam = (x % 32 < 2 || y % 32 < 2) ? 1 : 0;
-      const base = 152 + (n - 0.5) * 24 - seam * 28;
+      const tileVar = (hash2(Math.floor(x / 32), Math.floor(y / 32)) - 0.5) * 14;
+      const base = 148 + (n - 0.5) * 24 - seam * 30 + tileVar;
       const i = (y * W + x) * 4;
-      imgD.data[i] = base * 1.03;
-      imgD.data[i + 1] = base * 0.98;
-      imgD.data[i + 2] = base * 0.98;
+      imgD.data[i] = Math.max(0, Math.min(255, base * 1.02));
+      imgD.data[i + 1] = Math.max(0, Math.min(255, base * 0.98));
+      imgD.data[i + 2] = Math.max(0, Math.min(255, base * 0.98));
       imgD.data[i + 3] = 255;
-      heights[y * W + x] = 0.7 - seam * 0.35 + n * 0.12;
+      heights[y * W + x] = 0.72 - seam * 0.38 + n * 0.12;
     }
   }
   gD.putImageData(imgD, 0, 0);
   const map = wrapCanvasTex(cDiff, true);
   map.repeat.set(60, 60);
-  const normalMap = heightToNormalTexture(heights, W, H, 2.4);
+  const normalMap = heightToNormalTexture(heights, W, H, 2.6);
   normalMap.repeat.set(60, 60);
   return { map, normalMap };
 }
@@ -449,11 +584,25 @@ export function generateKawaraNormal() {
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       const rib = Math.sin((x / W) * Math.PI * 16) * 0.5 + 0.5;
-      const lap = ((y % 16) / 16);
+      const lap = (y % 16) / 16;
       heights[y * W + x] = rib * 0.65 + lap * 0.35;
     }
   }
-  const tex = heightToNormalTexture(heights, W, H, 3.5);
+  const tex = heightToNormalTexture(heights, W, H, 3.6);
   tex.repeat.set(3, 3);
   return tex;
+}
+
+/* ---------- Soft Radial Contact Shadow Disc Texture ---------- */
+export function createContactShadowTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(32, 32, 4, 32, 32, 31);
+  grad.addColorStop(0, 'rgba(20, 12, 28, 0.62)');
+  grad.addColorStop(0.55, 'rgba(20, 12, 28, 0.28)');
+  grad.addColorStop(1, 'rgba(20, 12, 28, 0.0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
 }

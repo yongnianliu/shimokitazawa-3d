@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import {
   FACADE_STYLES,
+  createContactShadowTexture,
   generateAsphaltPBR,
+  generateAwningMaterials,
   generateFacadePBR,
   generateKawaraNormal,
   generateShopfrontPBR,
@@ -9,8 +11,7 @@ import {
 } from './pbrTextures.js';
 
 /* =========================================================
- *  二次元映画風・黄昏 PBR 着色器、PMREM 环境光与雨后湿地反射
- *  融合 Saltline (1.42MB 3A FPS) 的 PBR + onBeforeCompile + HDR 技法
+ *  v3 二次元映画風・黄昏 PBR 着色器、PMREM 与自然过渡雨后湿地
  * ========================================================= */
 
 export const MOODS = {
@@ -18,23 +19,23 @@ export const MOODS = {
     label: '黄昏 17:15',
     sunDir: new THREE.Vector3(-0.78, 0.22, -0.58).normalize(),
     sunColor: 0xffb366,
-    sunIntensity: 3.1,
+    sunIntensity: 3.15,
     hemiSky: 0xffa882,
     hemiGround: 0x3b2f52,
-    hemiIntensity: 1.05,
+    hemiIntensity: 1.02,
     fillColor: 0x6f84db,
-    fillIntensity: 0.65,
+    fillIntensity: 0.62,
     fogColor: 0xd97d68,
-    fogDensity: 0.0024,
+    fogDensity: 0.0023,
     skyTop: 0x192a66,
     skyMid: 0xc2546c,
     skyHorizon: 0xffab57,
     cloudDark: 0x45305e,
     cloudLit: 0xffcf88,
     skylineColor: 0x5d4166,
-    windowGlow: 0.95,
+    windowGlow: 0.85,
     lampGlow: 1.25,
-    bloomStrength: 0.38,
+    bloomStrength: 0.36,
     outlineColor: 0x261529,
     exposure: 1.15,
     rimColor: 0xffad60,
@@ -58,9 +59,9 @@ export const MOODS = {
     cloudDark: 0x2e1c47,
     cloudLit: 0xff8a61,
     skylineColor: 0x39254c,
-    windowGlow: 1.75,
+    windowGlow: 1.65,
     lampGlow: 1.85,
-    bloomStrength: 0.48,
+    bloomStrength: 0.46,
     outlineColor: 0x1b1024,
     exposure: 1.15,
     rimColor: 0xff7b59,
@@ -84,9 +85,9 @@ export const MOODS = {
     cloudDark: 0x172245,
     cloudLit: 0x8c688f,
     skylineColor: 0x1b2447,
-    windowGlow: 2.45,
+    windowGlow: 2.35,
     lampGlow: 2.4,
-    bloomStrength: 0.55,
+    bloomStrength: 0.54,
     outlineColor: 0x100f21,
     exposure: 1.18,
     rimColor: 0x7a96ff,
@@ -128,22 +129,18 @@ export function createAnimeSky(mood) {
       uniform float uTime;
       varying vec3 vDir;
 
-      float hash(vec2 p) {
-        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-      }
+      float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123); }
       float noise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
+        vec2 i = floor(p), f = fract(p);
         f = f * f * (3.0 - 2.0 * f);
-        float a = hash(i);
-        float b = hash(i + vec2(1.0, 0.0));
-        float c = hash(i + vec2(0.0, 1.0));
-        float d = hash(i + vec2(1.0, 1.0));
-        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+        return mix(
+          mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+          mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
       }
       float fbm(vec2 p) {
-        float v = 0.0;
-        float a = 0.5;
+        float v = 0.0, a = 0.5;
         mat2 m = mat2(0.8, 0.6, -0.6, 0.8);
         for (int i = 0; i < 5; i++) {
           v += a * noise(p);
@@ -157,18 +154,15 @@ export function createAnimeSky(mood) {
         vec3 d = normalize(vDir);
         float h = clamp(d.y, 0.0, 1.0);
 
-        // Rich multi-stop twilight sky
         vec3 sky = mix(uHorizon, uMid, smoothstep(0.0, 0.28, h));
         sky = mix(sky, uTop, smoothstep(0.22, 0.80, h));
 
-        // HDR Sun glow & blazing sun disc (> 1.0 triggers golden Bloom!)
         float sunAmt = max(dot(d, normalize(uSunDir)), 0.0);
         sky += uCloudLit * pow(sunAmt, 4.5) * 0.52;
         sky += vec3(1.5, 1.25, 0.85) * pow(sunAmt, 36.0) * 1.15;
         float disc = smoothstep(0.9968, 0.9985, sunAmt);
         sky = mix(sky, vec3(3.2, 2.75, 1.95), disc);
 
-        // Layered Makoto Shinkai painted cumulus clouds
         if (d.y > 0.015) {
           vec2 uv = d.xz / (d.y + 0.14) * 0.78;
           uv.x += uTime * 0.006;
@@ -179,17 +173,14 @@ export function createAnimeSky(mood) {
           float density = n1 * 0.70 + n2 * 0.30;
 
           float mask = smoothstep(0.47, 0.63, density) * smoothstep(0.015, 0.13, d.y) * (1.0 - smoothstep(0.68, 0.96, d.y));
-          // Volumetric cloud lighting: cool violet base, fiery backlit peach-gold top rim
           float rim = smoothstep(0.45, 0.76, density + sunAmt * 0.26);
           vec3 cloudCol = mix(uCloudDark, uCloudLit, clamp(rim * 0.88 + pow(sunAmt, 2.8) * 0.52, 0.0, 1.0));
-          // Silver-gold lining along edges facing the sun
           float silver = (1.0 - smoothstep(0.50, 0.68, density)) * pow(sunAmt, 5.0);
           cloudCol += vec3(1.85, 1.35, 0.78) * silver * 0.95;
 
           sky = mix(sky, cloudCol, mask * 0.86);
         }
 
-        // Warm horizon atmospheric scatter
         float horizonGlow = exp(-abs(d.y) * 11.0);
         sky = mix(sky, uHorizon * 1.15, horizonGlow * 0.42);
 
@@ -203,19 +194,18 @@ export function createAnimeSky(mood) {
   return { mesh, uniforms };
 }
 
-/* ---------- Bake Live Sunset Sky into PMREM HDR IBL Environment Map ---------- */
+/* ---------- Bake Live Sunset Sky into PMREM HDR IBL ---------- */
 export function bakeSkyEnvMap(renderer, skyMesh) {
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
   const envScene = new THREE.Scene();
-  const clone = new THREE.Mesh(skyMesh.geometry, skyMesh.material);
-  envScene.add(clone);
+  envScene.add(new THREE.Mesh(skyMesh.geometry, skyMesh.material));
   const envRT = pmrem.fromScene(envScene, 0.04, 0.1, 1000);
   pmrem.dispose();
   return envRT;
 }
 
-/* ---------- Saltline-style Building Shader Injection (Ground AO + Weathering + Sunset Rim) ---------- */
+/* ---------- Building Shader Injection: Smooth Ground AO + Height Light Gradation + Sunset Rim ---------- */
 function injectBuildingPBR(mat, bldUniforms) {
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, bldUniforms);
@@ -236,54 +226,62 @@ function injectBuildingPBR(mat, bldUniforms) {
        varying vec3 vBWorldNorm;\n` +
       shader.fragmentShader.replace(
         '#include <dithering_fragment>',
-        `// Ground-contact Ambient Occlusion & rain-splash dampness near sidewalk
-         float gAO = mix(0.64, 1.0, smoothstep(0.0, 2.3, vBWorldPos.y));
-         float hGrad = mix(0.92, 1.06, smoothstep(0.0, 18.0, vBWorldPos.y));
+        `// Smooth ground-contact AO + damp base darkening + sunlit upper-story warmth
+         float gAO = mix(0.56, 1.0, smoothstep(0.0, 3.2, vBWorldPos.y));
+         float hGrad = mix(0.90, 1.08, smoothstep(0.0, 16.0, vBWorldPos.y));
          gl_FragColor.rgb *= mix(1.0, gAO * hGrad, uAOOn);
 
-         // Makoto Shinkai golden-hour grazing rim light on sunlit edges
+         // Soft Makoto Shinkai warm golden rim on sunlit silhouettes
          vec3 viewDirW = normalize(cameraPosition - vBWorldPos);
-         float fres = pow(1.0 - max(dot(normalize(vBWorldNorm), viewDirW), 0.0), 3.0);
-         float sunSide = smoothstep(-0.2, 0.75, dot(normalize(vBWorldNorm), normalize(uSunDirW)));
-         gl_FragColor.rgb += uRimCol * fres * sunSide * uRimStr * smoothstep(1.0, 6.0, vBWorldPos.y);
+         float fres = pow(1.0 - max(dot(normalize(vBWorldNorm), viewDirW), 0.0), 2.8);
+         float sunSide = smoothstep(-0.15, 0.75, dot(normalize(vBWorldNorm), normalize(uSunDirW)));
+         gl_FragColor.rgb += uRimCol * fres * sunSide * uRimStr * smoothstep(1.2, 7.0, vBWorldPos.y);
          #include <dithering_fragment>`
       );
   };
-  mat.customProgramCacheKey = () => 'shimokita-bld-pbr-1';
+  mat.customProgramCacheKey = () => 'shimokita-bld-pbr-v3';
   return mat;
 }
 
-/* ---------- Saltline apron_wet Style Wet Road + Real-Time Planar Reflection Shader ---------- */
-function createWetRoadMaterial(baseHex, asphaltPBR, roadUniforms, keySuffix) {
+/* ---------- Organic Multi-Scale Wet Road & Sidewalk Shader (NO Rectangular Mirror!) ---------- */
+function createWetSurfaceMaterial(baseHex, pbrTex, roadUniforms, opts) {
+  const { keySuffix, isSidewalk = false, baseRough = 0.82 } = opts;
   const mat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(baseHex),
-    map: asphaltPBR.map,
-    normalMap: asphaltPBR.normalMap,
-    normalScale: new THREE.Vector2(0.85, 0.85),
-    roughness: 0.72,
-    metalness: 0.05,
-    envMapIntensity: 1.25,
+    map: pbrTex.map,
+    normalMap: pbrTex.normalMap,
+    normalScale: new THREE.Vector2(isSidewalk ? 0.75 : 1.05, isSidewalk ? 0.75 : 1.05),
+    roughness: baseRough,
+    metalness: 0.03,
+    envMapIntensity: isSidewalk ? 0.85 : 1.15,
   });
 
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, roadUniforms);
+    shader.uniforms.uIsSidewalk = { value: isSidewalk ? 1.0 : 0.0 };
+
     shader.vertexShader =
-      `varying vec3 vGWorld;\n` +
+      `attribute float aRoadEdge;
+       varying vec3 vGWorld;
+       varying float vRoadEdge;\n` +
       shader.vertexShader.replace(
         '#include <worldpos_vertex>',
         `#include <worldpos_vertex>
-         vGWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+         vGWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
+         vRoadEdge = aRoadEdge;`
       );
 
     shader.fragmentShader =
       `uniform float uTime;
        uniform float uWetness;
        uniform float uReflOn;
+       uniform float uIsSidewalk;
        uniform sampler2D uRefl;
        uniform mat4 uReflMatrix;
        uniform vec3 uSunDirW;
        uniform vec3 uSunColW;
        varying vec3 vGWorld;
+       varying float vRoadEdge;
 
        float shHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
        float shNoise(vec2 p) {
@@ -296,50 +294,82 @@ function createWetRoadMaterial(baseHex, asphaltPBR, roadUniforms, keySuffix) {
          );
        }
        float shFbm(vec2 p) {
-         return shNoise(p) * 0.55 + shNoise(p * 2.13 + 3.1) * 0.30 + shNoise(p * 4.37 + 7.4) * 0.15;
+         return shNoise(p) * 0.52 + shNoise(p * 2.13 + 3.1) * 0.28 + shNoise(p * 4.37 + 7.4) * 0.14 + shNoise(p * 8.9 + 1.2) * 0.06;
        }\n` +
       shader.fragmentShader
         .replace(
           '#include <map_fragment>',
           `#include <map_fragment>
-           float pN = shFbm(vGWorld.xz * 0.085);
-           float gPuddle = smoothstep(0.60 - uWetness * 0.30, 0.44 - uWetness * 0.25, pN) * uWetness;
-           float gDamp = smoothstep(0.75, 0.35, pN) * uWetness;
-           // Wet asphalt darkens physically (absorbs diffuse, boosts specular!)
-           diffuseColor.rgb *= mix(1.0, 0.56, max(gPuddle, gDamp * 0.55));`
+           // Domain-warped organic multi-scale puddle field (breaks any straight/rectangular feel!)
+           vec2 wp = vGWorld.xz * 0.062;
+           vec2 warp = vec2(shFbm(wp + vec2(1.7, 9.2)), shFbm(wp + vec2(8.3, 2.8))) - 0.5;
+           float pN = shFbm(wp * 1.25 + warp * 0.85);
+           float microGrain = shNoise(vGWorld.xz * 5.8);
+
+           // On roads: curb gutter AO darkening near edges + organic pooling along low spots
+           float edgeFade = uIsSidewalk > 0.5 ? 1.0 : smoothstep(0.0, 0.22, vRoadEdge);
+           float gutterAO = uIsSidewalk > 0.5 ? 1.0 : mix(0.62, 1.0, smoothstep(0.0, 0.18, vRoadEdge));
+           // Slight preference for puddles near road gutters (0.18..0.55), drier high crown in center
+           float crownBias = uIsSidewalk > 0.5 ? 0.08 : (smoothstep(0.55, 1.0, vRoadEdge) * 0.09);
+
+           // Irregular organic puddle mask (~28% puddles on road, ~10% subtle puddles on sidewalk)
+           float thresh = (uIsSidewalk > 0.5 ? 0.34 : 0.44) - crownBias;
+           float gPuddle = smoothstep(thresh + 0.07, thresh - 0.06, pN) * uWetness * edgeFade;
+           // Soft broad damp zone surrounding every puddle (smooth optical transition!)
+           float gDamp = smoothstep(thresh + 0.28, thresh - 0.04, pN) * uWetness;
+
+           // Subtle tire-wear / grime variation + gutter darkening
+           diffuseColor.rgb *= gutterAO;
+           diffuseColor.rgb *= mix(1.0, 0.54, gPuddle * 0.85 + gDamp * 0.42);`
         )
         .replace(
           '#include <roughnessmap_fragment>',
-          `float roughnessFactor = mix(roughness, 0.055, gPuddle);
-           roughnessFactor = mix(roughnessFactor, 0.26, gDamp * (1.0 - gPuddle));`
+          `// Smooth gradation: dry matte (0.82) -> grainy damp (0.38..0.52) -> smooth water puddle (0.06)
+           float dampRough = mix(roughness, 0.38 + microGrain * 0.16, gDamp);
+           float roughnessFactor = mix(dampRough, 0.055, gPuddle);`
         )
         .replace(
           '#include <lights_fragment_end>',
           `#include <lights_fragment_end>
-           // Real-time planar reflection in puddles & damp sheen (Saltline zb + apron_wet!)
-           if (uReflOn > 0.5 && uWetness > 0.05) {
+           // 5-Tap Roughness-Blurred Real-Time Planar Reflection!
+           // Crisp mirror ONLY inside organic puddles; soft grainy diffused sheen on damp asphalt & sidewalk!
+           if (uReflOn > 0.5 && uWetness > 0.05 && (gPuddle > 0.01 || gDamp > 0.05)) {
              vec4 rProj = uReflMatrix * vec4(vGWorld, 1.0);
              vec2 rUv = rProj.xy / max(rProj.w, 0.0001);
-             // Subtle micro-ripple distortion on puddle water surface
+
+             // Subtle water ripples inside puddles; asphalt grain scatter outside puddles
              vec2 rip = vec2(
-               sin(vGWorld.x * 2.4 + uTime * 1.4) * 0.0018,
-               cos(vGWorld.z * 2.2 - uTime * 1.1) * 0.0018
-             ) * (0.4 + gPuddle * 0.6);
-             vec2 sUv = clamp(rUv + rip, vec2(0.002), vec2(0.998));
-             vec3 reflCol = texture2D(uRefl, sUv).rgb;
+               sin(vGWorld.x * 2.6 + uTime * 1.5) * 0.0016,
+               cos(vGWorld.z * 2.4 - uTime * 1.2) * 0.0016
+             ) * gPuddle;
+             vec2 grainJitter = (vec2(microGrain, shNoise(vGWorld.xz * 6.3 + 4.0)) - 0.5) * 0.014 * (1.0 - gPuddle);
+
+             // Blur radius scales smoothly with surface roughness!
+             float blurR = mix(0.0022, 0.024, clamp((roughnessFactor - 0.05) * 1.8, 0.0, 1.0));
+             vec2 cUv = clamp(rUv + rip + grainJitter, vec2(0.004), vec2(0.996));
+             vec3 reflCol = texture2D(uRefl, cUv).rgb * 0.36;
+             reflCol += texture2D(uRefl, clamp(cUv + vec2( blurR,  blurR * 0.6), vec2(0.004), vec2(0.996))).rgb * 0.16;
+             reflCol += texture2D(uRefl, clamp(cUv + vec2(-blurR,  blurR * 0.6), vec2(0.004), vec2(0.996))).rgb * 0.16;
+             reflCol += texture2D(uRefl, clamp(cUv + vec2( blurR * 0.6, -blurR), vec2(0.004), vec2(0.996))).rgb * 0.16;
+             reflCol += texture2D(uRefl, clamp(cUv + vec2(-blurR * 0.6, -blurR), vec2(0.004), vec2(0.996))).rgb * 0.16;
+
+             // Physically plausible Fresnel + smooth distance fade (never harsh mirror right at your feet!)
              vec3 vDir = normalize(cameraPosition - vGWorld);
-             float fresnel = 0.12 + 0.88 * pow(1.0 - max(vDir.y, 0.0), 3.2);
-             float reflMask = clamp(gPuddle * 0.92 + gDamp * 0.26, 0.0, 1.0) * fresnel;
-             reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, reflCol, reflMask);
+             float fresnel = 0.08 + 0.92 * pow(1.0 - max(vDir.y, 0.0), 3.6);
+             float puddleRefl = gPuddle * 0.86;
+             float dampRefl = gDamp * (1.0 - gPuddle) * (uIsSidewalk > 0.5 ? 0.16 : 0.24);
+             float reflMix = clamp((puddleRefl + dampRefl) * fresnel, 0.0, 0.88);
+             reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, reflCol, reflMix);
            }
-           // Stretched golden sunset glint along wet road
+
+           // Soft sunset grazing specular sheen across damp asphalt & puddles
            vec3 vDir2 = normalize(cameraPosition - vGWorld);
            vec3 halfV = normalize(normalize(uSunDirW) + vDir2);
-           float sunGlint = pow(max(halfV.y, 0.0), mix(18.0, 90.0, gPuddle));
-           reflectedLight.directSpecular += uSunColW * sunGlint * (0.18 + gPuddle * 0.75) * uWetness;`
+           float sunGlint = pow(max(halfV.y, 0.0), mix(14.0, 80.0, gPuddle));
+           reflectedLight.directSpecular += uSunColW * sunGlint * (gDamp * 0.14 + gPuddle * 0.55) * uWetness;`
         );
   };
-  mat.customProgramCacheKey = () => `shimokita-wet-road-${keySuffix}`;
+  mat.customProgramCacheKey = () => `shimokita-wet-v3-${keySuffix}`;
   return mat;
 }
 
@@ -370,7 +400,7 @@ export function createMaterialLibrary(mood, planarTarget, planarMatrix) {
     const mat = new THREE.MeshStandardMaterial({
       map: pbr.map,
       normalMap: pbr.normalMap,
-      normalScale: new THREE.Vector2(0.95, 0.95),
+      normalScale: new THREE.Vector2(1.0, 1.0),
       roughnessMap: pbr.roughnessMap,
       roughness: 1.0,
       metalness: 0.14,
@@ -384,24 +414,24 @@ export function createMaterialLibrary(mood, planarTarget, planarMatrix) {
     litMaterials.push(mat);
   }
 
-  // 1F Shopfront PBR
+  // Detailed 1F Japanese Storefront PBR
   const sfPBR = generateShopfrontPBR();
   const shopfrontMat = new THREE.MeshStandardMaterial({
     map: sfPBR.map,
     normalMap: sfPBR.normalMap,
-    normalScale: new THREE.Vector2(0.8, 0.8),
+    normalScale: new THREE.Vector2(0.85, 0.85),
     roughnessMap: sfPBR.roughnessMap,
     roughness: 1.0,
     metalness: 0.12,
-    emissive: new THREE.Color(0xffb866),
+    emissive: new THREE.Color(0xffbd6b),
     emissiveMap: sfPBR.emissiveMap,
-    emissiveIntensity: mood.windowGlow * 1.35,
+    emissiveIntensity: mood.windowGlow * 1.45,
     envMapIntensity: 1.4,
   });
   injectBuildingPBR(shopfrontMat, bldUniforms);
   litMaterials.push(shopfrontMat);
 
-  // Kawara tile & flat concrete roofs
+  // Roofs
   const kawaraNormal = generateKawaraNormal();
   const roofs = {
     flat: new THREE.MeshStandardMaterial({ color: 0x877e86, roughness: 0.88, metalness: 0.04 }),
@@ -423,42 +453,50 @@ export function createMaterialLibrary(mood, planarTarget, planarMatrix) {
     opacity: 0.34,
   });
 
-  // Wet PBR Road & Sidewalk materials
+  // Seamless Wet Road & Wet-Sheen Sidewalk Materials
   const asphaltPBR = generateAsphaltPBR();
   const sidewalkPBR = generateSidewalkPBR();
 
-  const roadMat = createWetRoadMaterial(0x7c788a, asphaltPBR, roadUniforms, 'asphalt');
-  const shoppingRoadMat = createWetRoadMaterial(0x9e827d, asphaltPBR, roadUniforms, 'shopping');
-  const promenadeMat = createWetRoadMaterial(0xb5a193, sidewalkPBR, roadUniforms, 'promenade');
+  const roadMat = createWetSurfaceMaterial(0x7a7688, asphaltPBR, roadUniforms, { keySuffix: 'asphalt', baseRough: 0.82 });
+  const shoppingRoadMat = createWetSurfaceMaterial(0x967c78, asphaltPBR, roadUniforms, { keySuffix: 'shopping', baseRough: 0.80 });
+  const promenadeMat = createWetSurfaceMaterial(0xb09d8f, sidewalkPBR, roadUniforms, { keySuffix: 'promenade', isSidewalk: true, baseRough: 0.84 });
+  const groundMat = createWetSurfaceMaterial(0xa49998, sidewalkPBR, roadUniforms, { keySuffix: 'sidewalk', isSidewalk: true, baseRough: 0.85 });
 
-  const groundMat = new THREE.MeshStandardMaterial({
-    color: 0xa69b99,
-    map: sidewalkPBR.map,
-    normalMap: sidewalkPBR.normalMap,
-    normalScale: new THREE.Vector2(0.6, 0.6),
-    roughness: 0.72,
-    metalness: 0.04,
-  });
-
-  const concreteMat = new THREE.MeshStandardMaterial({ color: 0xaba19e, roughness: 0.82, metalness: 0.05 });
-  const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x323442, roughness: 0.36, metalness: 0.72 });
+  const concreteMat = new THREE.MeshStandardMaterial({ color: 0xa69c9a, roughness: 0.84, metalness: 0.04 });
+  const curbMat = new THREE.MeshStandardMaterial({ color: 0xb8b0ac, roughness: 0.86, metalness: 0.02 });
+  const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x303240, roughness: 0.34, metalness: 0.74 });
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x696166, roughness: 0.78, metalness: 0.08 });
   const cableMat = new THREE.LineBasicMaterial({ color: 0x1c1321, transparent: true, opacity: 0.82 });
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x7a543c, roughness: 0.82, metalness: 0.02 });
+  const potMat = new THREE.MeshStandardMaterial({ color: 0x995843, roughness: 0.85, metalness: 0.02 });
+  const mirrorGlassMat = new THREE.MeshStandardMaterial({ color: 0xdbe6ff, roughness: 0.06, metalness: 0.92, envMapIntensity: 1.8 });
 
-  // HDR emissive streetlamp bulb (> 1.0 triggers golden Bloom!)
+  // HDR emissive streetlamp bulb & hanging red/warm izakaya lanterns (赤提灯)
   const lampBulbMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 2.0, 1.1), toneMapped: false });
+  const lanternRedMat = new THREE.MeshStandardMaterial({
+    color: 0xd93b2b,
+    emissive: new THREE.Color(0xff5233),
+    emissiveIntensity: mood.lampGlow * 1.15,
+    roughness: 0.6,
+  });
+  const lanternWarmMat = new THREE.MeshStandardMaterial({
+    color: 0xfff0cc,
+    emissive: new THREE.Color(0xffc970),
+    emissiveIntensity: mood.lampGlow * 1.1,
+    roughness: 0.6,
+  });
+  litMaterials.push(lanternRedMat, lanternWarmMat);
 
-  // Trees
-  const foliageA = new THREE.MeshStandardMaterial({ color: 0x528249, roughness: 0.82, metalness: 0.0 });
-  const foliageB = new THREE.MeshStandardMaterial({ color: 0x73994d, roughness: 0.78, metalness: 0.0 });
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c4136, roughness: 0.92, metalness: 0.0 });
+  // Richer 3-tone sunset-touched foliage
+  const foliageA = new THREE.MeshStandardMaterial({ color: 0x456e3f, roughness: 0.84 });
+  const foliageB = new THREE.MeshStandardMaterial({ color: 0x678a46, roughness: 0.80 });
+  const foliageC = new THREE.MeshStandardMaterial({ color: 0x8fa14b, roughness: 0.78 });
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x573d33, roughness: 0.92 });
 
-  // Canvas awnings
-  const awningMats = [0xc24236, 0x2f6375, 0xcf8230, 0x436e4d, 0x943746, 0x354770].map(
-    (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.78, metalness: 0.04 })
-  );
+  // Striped weathered canvas awnings!
+  const awningMats = generateAwningMaterials();
 
-  // Vending machine (HDR emissive drink panel!)
+  // Vending machine
   const vendTex = createVendingTexture();
   const vendEmisMat = new THREE.MeshStandardMaterial({
     map: vendTex,
@@ -469,6 +507,19 @@ export function createMaterialLibrary(mood, planarTarget, planarMatrix) {
     metalness: 0.35,
   });
   litMaterials.push(vendEmisMat);
+
+  // Soft radial contact shadow decal material
+  const contactShadowMat = new THREE.MeshBasicMaterial({
+    map: createContactShadowTexture(),
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.72,
+  });
+
+  // Bicycle paint colors
+  const bikeMats = [0x355c7d, 0xb84a39, 0x4b7758, 0xd4a346, 0xded9cf].map(
+    (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.38, metalness: 0.55 })
+  );
 
   return {
     facades,
@@ -481,15 +532,24 @@ export function createMaterialLibrary(mood, planarTarget, planarMatrix) {
     promenadeMat,
     groundMat,
     concreteMat,
+    curbMat,
     darkMetalMat,
     poleMat,
     cableMat,
+    woodMat,
+    potMat,
+    mirrorGlassMat,
     lampBulbMat,
+    lanternRedMat,
+    lanternWarmMat,
     foliageA,
     foliageB,
+    foliageC,
     trunkMat,
     awningMats,
     vendEmisMat,
+    contactShadowMat,
+    bikeMats,
     litMaterials,
     bldUniforms,
     roadUniforms,
@@ -580,9 +640,7 @@ export function getSignMaterial(text, vertical, paletteIdx, mood) {
 }
 
 export function updateSignGlow(intensity) {
-  for (const mat of signCache.values()) {
-    mat.emissiveIntensity = intensity * 0.72;
-  }
+  for (const mat of signCache.values()) mat.emissiveIntensity = intensity * 0.72;
 }
 
 export function createGlowSpriteTexture() {

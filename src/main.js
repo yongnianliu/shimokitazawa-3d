@@ -185,7 +185,11 @@ function applyMood(key) {
 
   for (const mat of libs.litMaterials) {
     mat.emissiveIntensity =
-      mat === libs.shopfrontMat ? m.windowGlow * 1.35 : mat === libs.vendEmisMat ? m.lampGlow * 1.05 : m.windowGlow;
+      mat === libs.shopfrontMat
+        ? m.windowGlow * 1.45
+        : (mat === libs.vendEmisMat || mat === libs.lanternRedMat || mat === libs.lanternWarmMat)
+          ? m.lampGlow * 1.1
+          : m.windowGlow;
   }
   updateSignGlow(m.lampGlow);
 

@@ -2,8 +2,11 @@ import * as THREE from 'three';
 import { createGlowSpriteTexture, getSignMaterial } from './animeMaterials.js';
 
 /* =========================================================
- *  Procedural Anime Japanese City Builder (v2 — PBR + InstancedMesh)
- *  Consumes normalized district JSON (built-in or live OSM)
+ *  v3 Procedural Anime Japanese City Builder
+ *  - Multi-strip roads with aRoadEdge gutter AO + 3D concrete curbs
+ *  - 3D balconies, striped awnings w/ struts, glowing lanterns
+ *  - InstancedMesh street props (bikes, menu boards, planters, mirrors, shadows)
+ *  - Animated strolling pedestrians casting long sunset shadows
  * ========================================================= */
 
 function hashStr(str) {
@@ -50,6 +53,13 @@ function polyCenterAndBounds(poly) {
   return { cx: cx / poly.length, cz: cz / poly.length, w: maxX - minX, d: maxZ - minZ };
 }
 
+function setUniformRoadEdge(geo, val = 1.0) {
+  const count = geo.attributes.position.count;
+  const arr = new Float32Array(count).fill(val);
+  geo.setAttribute('aRoadEdge', new THREE.BufferAttribute(arr, 1));
+  return geo;
+}
+
 function createWallGeometry(poly, y0, height, uScale = 11.5, vScale = 13.0) {
   const pts = ensureCCW(poly);
   const positions = [];
@@ -93,7 +103,7 @@ function createRoofCapGeometry(poly, y) {
   const geo = new THREE.ShapeGeometry(shape);
   geo.rotateX(-Math.PI / 2);
   geo.translate(0, y, 0);
-  return geo;
+  return setUniformRoadEdge(geo, 1.0);
 }
 
 function createGableRoof(poly, y, ridgeH, mat, outlineMat, outlinesGroup) {
@@ -142,6 +152,7 @@ function createGableRoof(poly, y, ridgeH, mat, outlineMat, outlinesGroup) {
   return mesh;
 }
 
+/* ---------- Subdivided Road Ribbon with aRoadEdge (0 at curb -> 1 at center) ---------- */
 function buildRoadRibbon(points, width, y, mat) {
   const group = new THREE.Group();
   for (let i = 0; i < points.length - 1; i++) {
@@ -151,13 +162,22 @@ function buildRoadRibbon(points, width, y, mat) {
     const len = Math.hypot(dx, dz);
     if (len < 0.2) continue;
 
-    const geo = new THREE.PlaneGeometry(len + width * 0.42, width);
+    const extLen = len + width * 0.42;
+    // 4 segments across width so vertex attribute aRoadEdge interpolates cleanly from 0 (curb) to 1 (center)
+    const geo = new THREE.PlaneGeometry(extLen, width, 1, 4);
     geo.rotateX(-Math.PI / 2);
-    // World-scale UVs so asphalt grain never stretches along long roads!
+
+    const pos = geo.attributes.position;
     const uv = geo.attributes.uv;
-    for (let k = 0; k < uv.count; k++) {
-      uv.setXY(k, uv.getX(k) * ((len + width * 0.42) / 6.0), uv.getY(k) * (width / 6.0));
+    const edgeArr = new Float32Array(pos.count);
+    for (let k = 0; k < pos.count; k++) {
+      const u = uv.getX(k);
+      const v = uv.getY(k); // 0..1 across width
+      edgeArr[k] = 1.0 - Math.abs(v - 0.5) * 2.0; // 0 at outer curbs, 1 at center crown
+      uv.setXY(k, u * (extLen / 5.5), v * (width / 5.5));
     }
+    geo.setAttribute('aRoadEdge', new THREE.BufferAttribute(edgeArr, 1));
+
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.set((ax + bx) * 0.5, y, (az + bz) * 0.5);
     mesh.rotation.y = -Math.atan2(dz, dx);
@@ -167,7 +187,7 @@ function buildRoadRibbon(points, width, y, mat) {
   return group;
 }
 
-/* ---------- InstancedMesh Batch Helper (Saltline Technique #4) ---------- */
+/* ---------- InstancedMesh Batch Helper ---------- */
 function createInstancedBatch(geo, mat, matrices, castShadow = true, receiveShadow = false) {
   if (!matrices.length) return null;
   const inst = new THREE.InstancedMesh(geo, mat, matrices.length);
@@ -179,12 +199,53 @@ function createInstancedBatch(geo, mat, matrices, castShadow = true, receiveShad
 }
 
 const _dummy = new THREE.Object3D();
-function pushMat(arr, x, y, z, ry = 0, sx = 1, sy = 1, sz = 1) {
+function pushMat(arr, x, y, z, ry = 0, sx = 1, sy = 1, sz = 1, rx = 0, rz = 0) {
   _dummy.position.set(x, y, z);
-  _dummy.rotation.set(0, ry, 0);
+  _dummy.rotation.set(rx, ry, rz);
   _dummy.scale.set(sx, sy, sz);
   _dummy.updateMatrix();
   arr.push(_dummy.matrix.clone());
+}
+
+/* ---------- Stylized Anime Pedestrian Builder ---------- */
+const COAT_COLORS = [0x2b364f, 0x7a4448, 0x3f4e45, 0x9c7f66, 0x353142, 0xb88c6c, 0x4b5d7a];
+function createPedestrian(seed, skinMat, darkMat) {
+  const g = new THREE.Group();
+  const coatMat = new THREE.MeshStandardMaterial({
+    color: COAT_COLORS[seed % COAT_COLORS.length],
+    roughness: 0.82,
+  });
+  const hairMat = new THREE.MeshStandardMaterial({ color: 0x221b26, roughness: 0.7 });
+
+  // Legs (animated in update)
+  const legGeo = new THREE.CylinderGeometry(0.065, 0.055, 0.72, 6);
+  legGeo.translate(0, -0.36, 0);
+  const legL = new THREE.Mesh(legGeo, darkMat);
+  legL.position.set(-0.09, 0.74, 0);
+  legL.castShadow = true;
+  const legR = new THREE.Mesh(legGeo, darkMat);
+  legR.position.set(0.09, 0.74, 0);
+  legR.castShadow = true;
+
+  // Coat / Torso
+  const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.21, 0.72, 8), coatMat);
+  torso.position.y = 1.06;
+  torso.castShadow = true;
+
+  // Head + hair cap
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.125, 8, 8), skinMat);
+  head.position.y = 1.54;
+  head.castShadow = true;
+  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.132, 8, 8, 0, Math.PI * 2, 0, Math.PI * 0.62), hairMat);
+  hair.position.set(0, 1.56, -0.01);
+
+  // Shoulder bag
+  const bag = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.24, 0.22), darkMat);
+  bag.position.set(0.21, 0.92, 0.04);
+
+  g.add(legL, legR, torso, head, hair, bag);
+  g.userData = { legL, legR };
+  return g;
 }
 
 /* ---------- Main City Builder ---------- */
@@ -196,12 +257,12 @@ export function buildCityScene(data, libs, mood) {
   const propsGroup = new THREE.Group();
   const lampSprites = [];
   const trainDrivers = [];
+  const walkers = [];
 
   root.add(roadsGroup, outlinesGroup, polesGroup, propsGroup);
 
-  // 1. Ground plane (paving grid sidewalk)
-  const groundGeo = new THREE.CircleGeometry(360, 48);
-  groundGeo.rotateX(-Math.PI / 2);
+  // 1. Ground plane (paving grid sidewalk with wet sheen!)
+  const groundGeo = setUniformRoadEdge(new THREE.CircleGeometry(360, 48).rotateX(-Math.PI / 2), 1.0);
   const ground = new THREE.Mesh(groundGeo, libs.groundMat);
   ground.position.y = -0.02;
   ground.receiveShadow = true;
@@ -210,13 +271,12 @@ export function buildCityScene(data, libs, mood) {
   // 2. Plazas
   for (const plaza of data.plazas || []) {
     if (!plaza.polygon || plaza.polygon.length < 3) continue;
-    const pGeo = createRoofCapGeometry(plaza.polygon, 0.032);
-    const pMesh = new THREE.Mesh(pGeo, libs.promenadeMat);
+    const pMesh = new THREE.Mesh(createRoofCapGeometry(plaza.polygon, 0.032), libs.promenadeMat);
     pMesh.receiveShadow = true;
     roadsGroup.add(pMesh);
   }
 
-  // Instance transform accumulators (batch hundreds of street objects into ~10 draw calls!)
+  // Instance transform accumulators (keeps draw calls super low on mobile!)
   const matPoles = [];
   const matArms = [];
   const matTrans = [];
@@ -226,11 +286,27 @@ export function buildCityScene(data, libs, mood) {
   const matACUnits = [];
   const matTanks = [];
   const matTrunks = [];
+  const matBranches = [];
   const matFoliageA = [];
   const matFoliageB = [];
+  const matFoliageC = [];
+  const matContactShadows = [];
+  const matCurbs = [];
+  const matPots = [];
+  const matShrubs = [];
+  const matMenuBoards = [];
+  const matLanternRed = [];
+  const matLanternWarm = [];
+  const matBikeWheels = [];
+  const matBikeFrames = [];
+  const matMirrors = [];
+  const matMirrorPosts = [];
+  const matStruts = [];
+  const matBalconySlabs = [];
+  const matBalconyRails = [];
 
-  // 3. Roads + Crosswalks + Utility Poles + Guardrails + Street Lamps
-  const dashMat = new THREE.MeshStandardMaterial({ color: 0xf2e4c9, roughness: 0.55, metalness: 0.02 });
+  // 3. Roads + Raised 3D Curbs + Crosswalks + Utility Poles + Street Lamps + Traffic Mirrors
+  const dashMat = new THREE.MeshStandardMaterial({ color: 0xe6dac4, roughness: 0.78, metalness: 0.0 });
   const glowTex = createGlowSpriteTexture();
 
   for (const road of data.roads || []) {
@@ -256,19 +332,28 @@ export function buildCityScene(data, libs, mood) {
       const tx = dx / len, tz = dz / len;
       const nx = -tz, nz = tx;
 
+      // Raised 3D Concrete Curb Stones (縁石) framing road edges cleanly!
+      if (road.kind !== 'promenade' && len > 6) {
+        for (const side of [-1, 1]) {
+          const cx = (ax + bx) * 0.5 + nx * side * (road.width * 0.5 + 0.12);
+          const cz = (az + bz) * 0.5 + nz * side * (road.width * 0.5 + 0.12);
+          pushMat(matCurbs, cx, 0.07, cz, -ang, len - 1.2, 1.0, 1.0);
+        }
+      }
+
       // White road edge markings
       if (road.kind === 'main' || road.kind === 'street') {
         for (const side of [-1, 1]) {
-          const lineGeo = new THREE.PlaneGeometry(len, 0.14);
+          const lineGeo = new THREE.PlaneGeometry(len, 0.13);
           lineGeo.rotateX(-Math.PI / 2);
           const line = new THREE.Mesh(lineGeo, dashMat);
-          line.position.set((ax + bx) * 0.5 + nx * side * (road.width * 0.44), y + 0.01, (az + bz) * 0.5 + nz * side * (road.width * 0.44));
+          line.position.set((ax + bx) * 0.5 + nx * side * (road.width * 0.43), y + 0.011, (az + bz) * 0.5 + nz * side * (road.width * 0.43));
           line.rotation.y = -ang;
           roadsGroup.add(line);
         }
       }
 
-      // Crosswalks near street ends
+      // Worn matte crosswalk stripes (breaks up wet road reflection naturally!)
       if ((road.kind === 'main' || road.kind === 'shopping') && len > 18) {
         const cx = ax + tx * 4.5, cz = az + tz * 4.5;
         const stripes = Math.max(3, Math.floor(road.width / 1.05));
@@ -277,21 +362,29 @@ export function buildCityScene(data, libs, mood) {
           const sg = new THREE.PlaneGeometry(2.3, 0.46);
           sg.rotateX(-Math.PI / 2);
           const sm = new THREE.Mesh(sg, dashMat);
-          sm.position.set(cx + nx * off, y + 0.012, cz + nz * off);
+          sm.position.set(cx + nx * off, y + 0.013, cz + nz * off);
           sm.rotation.y = -ang;
           roadsGroup.add(sm);
         }
       }
 
-      // Iconic Japanese white steel pedestrian guardrails along main avenues
+      // Corner Japanese Convex Traffic Mirror (カーブミラー)
+      if ((road.kind === 'shopping' || road.kind === 'alley') && i === 0 && len > 14) {
+        const mx = ax + tx * 6.5 + nx * (road.width * 0.5 + 0.35);
+        const mz = az + tz * 6.5 + nz * (road.width * 0.5 + 0.35);
+        if (Math.abs(mx) < 115 && Math.abs(mz) < 115) {
+          pushMat(matMirrorPosts, mx, 1.55, mz);
+          pushMat(matMirrors, mx - nx * 0.18, 2.95, mz - nz * 0.18, -ang + Math.PI * 0.35);
+        }
+      }
+
+      // Japanese white steel pedestrian guardrails along main avenues
       if (road.kind === 'main' && len > 14) {
         for (const side of [-1, 1]) {
           for (let s = 10; s < len - 10; s += 16) {
             const gx = ax + tx * s + nx * side * (road.width * 0.52);
             const gz = az + tz * s + nz * side * (road.width * 0.52);
-            if (Math.abs(gx) < 120 && Math.abs(gz) < 120) {
-              pushMat(matGuardrails, gx, 0.55, gz, -ang);
-            }
+            if (Math.abs(gx) < 120 && Math.abs(gz) < 120) pushMat(matGuardrails, gx, 0.58, gz, -ang);
           }
         }
       }
@@ -307,6 +400,7 @@ export function buildCityScene(data, libs, mood) {
           if (Math.abs(px) > 125 || Math.abs(pz) > 125) continue;
 
           pushMat(matPoles, px, 3.85, pz);
+          pushMat(matContactShadows, px, 0.055, pz, 0, 0.75, 1, 0.75);
           pushMat(matArms, px, 6.95, pz, -ang + Math.PI * 0.5);
           pushMat(matArms, px, 6.25, pz, -ang + Math.PI * 0.5);
           if (Math.floor(s / spacing) % 2 === 0) {
@@ -318,12 +412,11 @@ export function buildCityScene(data, libs, mood) {
             const lx = px - nx * side * 0.65;
             const lz = pz - nz * side * 0.65;
             pushMat(matLampBulbs, lx, 5.15, lz);
-
             const spMat = new THREE.SpriteMaterial({
               map: glowTex,
               color: 0xffc978,
               transparent: true,
-              opacity: mood.lampGlow * 0.42,
+              opacity: mood.lampGlow * 0.40,
               blending: THREE.AdditiveBlending,
               depthWrite: false,
             });
@@ -346,7 +439,7 @@ export function buildCityScene(data, libs, mood) {
             map: glowTex,
             color: 0xffd185,
             transparent: true,
-            opacity: mood.lampGlow * 0.48,
+            opacity: mood.lampGlow * 0.46,
             blending: THREE.AdditiveBlending,
             depthWrite: false,
           });
@@ -359,41 +452,70 @@ export function buildCityScene(data, libs, mood) {
       }
     }
 
-    // Drooping catenary power lines connecting consecutive poles
+    // Drooping catenary power lines
     for (let i = 0; i < poleCoords.length - 1; i++) {
       const a = poleCoords[i], b = poleCoords[i + 1];
       const dist = Math.hypot(b.x - a.x, b.z - a.z);
       if (dist > 34 || dist < 4) continue;
       for (const [cy, off, sag] of [[6.95, -0.5, 0.65], [6.95, 0.5, 0.65], [6.25, 0.0, 0.85]]) {
-        const segs = 10;
         const pts3 = [];
-        for (let k = 0; k <= segs; k++) {
-          const t = k / segs;
-          const x = a.x + (b.x - a.x) * t + a.nx * off;
-          const z = a.z + (b.z - a.z) * t + a.nz * off;
-          const yC = cy - sag * 4 * t * (1 - t);
-          pts3.push(new THREE.Vector3(x, yC, z));
+        for (let k = 0; k <= 10; k++) {
+          const t = k / 10;
+          pts3.push(new THREE.Vector3(
+            a.x + (b.x - a.x) * t + a.nx * off,
+            cy - sag * 4 * t * (1 - t),
+            a.z + (b.z - a.z) * t + a.nz * off
+          ));
         }
         polesGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts3), libs.cableMat));
       }
     }
   }
 
-  // 4. Warm local street-corner accent lights (reflect beautifully in wet road puddles!)
+  // 4. Warm local street-corner accent lights (soft golden light pools across damp streets!)
   const streetLights = [];
   for (const [lx, ly, lz] of [
-    [-46, 5.2, 54],
-    [-26, 5.2, 32],
-    [19, 4.8, 30],
-    [2, 5.5, 14],
+    [-48, 4.8, 56],
+    [-30, 4.8, 36],
+    [-16, 5.2, 20],
+    [19, 4.6, 30],
+    [19, 4.6, 12],
+    [4, 5.4, 14],
   ]) {
-    const pl = new THREE.PointLight(0xffb45c, 22, 28, 1.8);
+    const pl = new THREE.PointLight(0xffb45c, 20, 26, 1.85);
     pl.position.set(lx, ly, lz);
     propsGroup.add(pl);
     streetLights.push(pl);
   }
 
-  // 5. Elevated Keio Inokashira Viaduct + Animated Commuter Train
+  // 5. Animated Strolling Anime Pedestrians (16 people along shopping streets & promenade!)
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xf2cfb6, roughness: 0.75 });
+  const walkRoads = (data.roads || []).filter((r) => r.kind === 'shopping' || r.kind === 'promenade' || r.id === 'r_alley_2');
+  let pedSeed = 1;
+  for (const r of walkRoads) {
+    if (!r.points || r.points.length < 2) continue;
+    const curve = new THREE.CatmullRomCurve3(r.points.map(([x, z]) => new THREE.Vector3(x, 0.05, z)));
+    const count = r.kind === 'shopping' ? 4 : r.kind === 'promenade' ? 4 : 2;
+    for (let i = 0; i < count; i++) {
+      const ped = createPedestrian(pedSeed++, skinMat, libs.darkMetalMat);
+      // Soft contact shadow under pedestrian
+      const sh = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.95).rotateX(-Math.PI / 2), libs.contactShadowMat);
+      sh.position.y = 0.02;
+      ped.add(sh);
+      propsGroup.add(ped);
+      walkers.push({
+        group: ped,
+        curve,
+        t: (i + 0.35) / count,
+        dir: i % 2 === 0 ? 1 : -1,
+        speed: 0.0085 + (pedSeed % 4) * 0.0018,
+        lateral: (i % 2 === 0 ? 1 : -1) * (r.width * 0.28),
+        phase: pedSeed * 1.7,
+      });
+    }
+  }
+
+  // 6. Elevated Keio Inokashira Viaduct + Animated Commuter Train
   for (const rail of data.railways || []) {
     if (!rail.points || rail.points.length < 2) continue;
     const h = rail.height || 6.4;
@@ -410,8 +532,7 @@ export function buildCityScene(data, libs, mood) {
       const cx = (ax + bx) * 0.5, cz = (az + bz) * 0.5;
       const nx = -dz / len, nz = dx / len;
 
-      const deckGeo = new THREE.BoxGeometry(len + 0.6, 0.95, w);
-      const deck = new THREE.Mesh(deckGeo, libs.concreteMat);
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(len + 0.6, 0.95, w), libs.concreteMat);
       deck.position.set(cx, h - 0.45, cz);
       deck.rotation.y = -ang;
       deck.castShadow = true;
@@ -469,7 +590,6 @@ export function buildCityScene(data, libs, mood) {
       }
     }
 
-    // Animated 3-car Japanese Commuter Train (metallic brushed steel + HDR warm glowing windows!)
     const trainGroup = new THREE.Group();
     const carBodyMat = new THREE.MeshStandardMaterial({ color: 0xded9d2, roughness: 0.28, metalness: 0.62 });
     const stripeMat = new THREE.MeshStandardMaterial({ color: 0x2f877f, roughness: 0.35, metalness: 0.25 });
@@ -483,21 +603,17 @@ export function buildCityScene(data, libs, mood) {
       body.position.y = 1.65;
       body.castShadow = true;
       car.add(body);
-
       const stripe = new THREE.Mesh(new THREE.BoxGeometry(10.64, 0.34, 2.58), stripeMat);
       stripe.position.y = 1.15;
       car.add(stripe);
-
       for (let wIdx = -3; wIdx <= 3; wIdx++) {
         const win = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.86, 2.6), trainWinMat);
         win.position.set(wIdx * 1.38, 1.95, 0);
         car.add(win);
       }
-
       const ac = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.36, 1.4), libs.concreteMat);
       ac.position.y = 3.1;
       car.add(ac);
-
       if (c === 1) {
         const hl = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.36, 1.4), headLightMat);
         hl.position.set(5.32, 1.2, 0);
@@ -509,7 +625,7 @@ export function buildCityScene(data, libs, mood) {
     trainDrivers.push({ group: trainGroup, curve, offset: 0.42, speed: 0.042 });
   }
 
-  // 6. Buildings (Core PBR + 3D Relief + Outer Skyline)
+  // 7. Buildings (Core PBR + 3D Balconies + Striped Awnings w/ Struts + Lanterns + Bikes + Planters)
   const vendBodyGeo = new THREE.BoxGeometry(1.05, 1.85, 0.72);
   const vendMats = [libs.concreteMat, libs.concreteMat, libs.concreteMat, libs.concreteMat, libs.vendEmisMat, libs.concreteMat];
   const kawaraList = [libs.roofs.kawaraBlue, libs.roofs.kawaraRed, libs.roofs.kawaraDark];
@@ -521,9 +637,10 @@ export function buildCityScene(data, libs, mood) {
     const h = b.height || 9.0;
 
     if (b.zone === 'skyline') {
-      const wGeo = createWallGeometry(b.polygon, 0, h, 20, 20);
-      const rGeo = createRoofCapGeometry(b.polygon, h);
-      root.add(new THREE.Mesh(wGeo, libs.skylineMat), new THREE.Mesh(rGeo, libs.skylineMat));
+      root.add(
+        new THREE.Mesh(createWallGeometry(b.polygon, 0, h, 20, 20), libs.skylineMat),
+        new THREE.Mesh(createRoofCapGeometry(b.polygon, h), libs.skylineMat)
+      );
       continue;
     }
 
@@ -544,13 +661,11 @@ export function buildCityScene(data, libs, mood) {
     wallMesh.receiveShadow = true;
     root.add(wallMesh);
 
-    // Optional anime ink outline
     outlinesGroup.add(new THREE.LineSegments(new THREE.EdgesGeometry(createWallGeometry(b.polygon, 0, h, 10, 10), 28), libs.outlineMat));
 
     const { cx, cz, w, d } = polyCenterAndBounds(b.polygon);
     const pts = ensureCCW(b.polygon);
 
-    // Roof
     if (b.roof === 'gable' && b.polygon.length === 4) {
       const ridgeH = Math.min(2.6, Math.min(w, d) * 0.28);
       const gable = createGableRoof(b.polygon, h, ridgeH, kawaraList[hashStr(b.id) % kawaraList.length], libs.outlineMat, outlinesGroup);
@@ -585,7 +700,7 @@ export function buildCityScene(data, libs, mood) {
       }
     }
 
-    // Street-facing 3D relief: cornice belt, shop awning, vertical Japanese signs, AC units, vending machines
+    // Street-facing 3D relief & storytelling props
     let bestEdge = 0, bestScore = -Infinity;
     for (let i = 0; i < pts.length; i++) {
       const [ax, az] = pts[i];
@@ -602,30 +717,58 @@ export function buildCityScene(data, libs, mood) {
     const eLen = Math.hypot(ebx - eax, ebz - eaz);
     if (eLen >= 3.0) {
       const eAng = Math.atan2(ebz - eaz, ebx - eax);
-      const nx = -(ebz - eaz) / eLen, nz = (ebx - eax) / eLen;
+      const tx = (ebx - eax) / eLen, tz = (ebz - eaz) / eLen;
+      const nx = -tz, nz = tx;
       const mx = (eax + ebx) * 0.5, mz = (eaz + ebz) * 0.5;
 
-      // 3D Concrete cornice belt above 1F shopfront (adds crisp shadow overhang!)
+      // 3D Concrete cornice belt above 1F shopfront
       if (hasShop) {
-        const belt = new THREE.Mesh(new THREE.BoxGeometry(eLen + 0.12, 0.26, 0.34), libs.concreteMat);
-        belt.position.set(mx + nx * 0.14, shopH + 0.04, mz + nz * 0.14);
+        const belt = new THREE.Mesh(new THREE.BoxGeometry(eLen + 0.14, 0.28, 0.38), libs.concreteMat);
+        belt.position.set(mx + nx * 0.16, shopH + 0.04, mz + nz * 0.16);
         belt.rotation.y = -eAng;
         belt.castShadow = true;
         root.add(belt);
       }
 
-      // 1F Shopfront canvas awning
+      // Physical protruding 3D Balconies on 2F/3F (casts real sunset shadows!)
+      if (!b.landmark && h >= 7.2 && eLen >= 4.5 && rng() < 0.58) {
+        const balW = Math.min(eLen * 0.68, 5.4);
+        const floors = h >= 10.6 ? [shopH + 3.2, shopH + 6.4] : [shopH + 3.2];
+        for (const by of floors) {
+          if (by > h - 2.0) continue;
+          pushMat(matBalconySlabs, mx + nx * 0.45, by, mz + nz * 0.45, -eAng, balW, 1.0, 1.0);
+          pushMat(matBalconyRails, mx + nx * 0.86, by + 0.55, mz + nz * 0.86, -eAng, balW, 1.0, 1.0);
+        }
+      }
+
+      // Striped Weathered Canvas Awning + Diagonal Dark-Metal Support Struts!
       if (hasShop && !b.landmark) {
         const awW = Math.min(eLen * 0.78, 7.2);
-        const awning = new THREE.Mesh(new THREE.BoxGeometry(awW, 0.20, 1.18), libs.awningMats[hashStr(b.id) % libs.awningMats.length]);
-        awning.position.set(mx + nx * 0.58, shopH - 0.12, mz + nz * 0.58);
+        const awning = new THREE.Mesh(new THREE.BoxGeometry(awW, 0.16, 1.24), libs.awningMats[hashStr(b.id) % libs.awningMats.length]);
+        awning.position.set(mx + nx * 0.60, shopH - 0.14, mz + nz * 0.60);
         awning.rotation.y = -eAng;
         awning.rotation.x = 0.28;
         awning.castShadow = true;
         propsGroup.add(awning);
+
+        // Two diagonal metal support rods anchoring awning to facade
+        for (const s of [-0.42, 0.42]) {
+          const sx = mx + tx * (awW * s) + nx * 0.52;
+          const sz = mz + tz * (awW * s) + nz * 0.52;
+          pushMat(matStruts, sx, shopH - 0.55, sz, -eAng, 1, 1, 1, -0.78, 0);
+        }
+
+        // Hanging warm glowing Izakaya Paper Lanterns (提灯) under select awnings!
+        if (rng() < 0.48) {
+          const isRed = rng() < 0.55;
+          const arr = isRed ? matLanternRed : matLanternWarm;
+          for (const off of [-0.9, 0.9]) {
+            pushMat(arr, mx + tx * off + nx * 0.85, shopH - 0.65, mz + tz * off + nz * 0.85);
+          }
+        }
       }
 
-      // Glowing Japanese signboard (袖看板 / 店名看板)
+      // Glowing Japanese signboard
       if (b.sign && eLen >= 3.8 && (b.landmark || rng() < 0.78)) {
         const vertical = !b.landmark && h >= 6.2 && rng() < 0.72;
         const signMat = getSignMaterial(b.sign, vertical, hashStr(b.id), mood);
@@ -653,44 +796,107 @@ export function buildCityScene(data, libs, mood) {
         pushMat(matACUnits, mx + nx * 0.24, shopH + 1.25, mz + nz * 0.24, -eAng);
       }
 
-      if (hasShop && !b.landmark && vendingPlaced < 26 && rng() < 0.24) {
-        const vx = eax + (ebx - eax) * 0.12 + nx * 0.48;
-        const vz = eaz + (ebz - eaz) * 0.12 + nz * 0.48;
-        const vm = new THREE.Mesh(vendBodyGeo, vendMats);
-        vm.position.set(vx, 0.93, vz);
-        vm.rotation.y = -eAng;
-        vm.castShadow = true;
-        propsGroup.add(vm);
-        vendingPlaced++;
+      // Grounded Street Storytelling Props along sidewalk edge of storefront!
+      if (hasShop && !b.landmark) {
+        // 1. Vending Machine + contact shadow
+        if (vendingPlaced < 26 && rng() < 0.22) {
+          const vx = eax + (ebx - eax) * 0.14 + nx * 0.48;
+          const vz = eaz + (ebz - eaz) * 0.14 + nz * 0.48;
+          const vm = new THREE.Mesh(vendBodyGeo, vendMats);
+          vm.position.set(vx, 0.93, vz);
+          vm.rotation.y = -eAng;
+          vm.castShadow = true;
+          propsGroup.add(vm);
+          pushMat(matContactShadows, vx, 0.052, vz, 0, 1.5, 1, 1.3);
+          vendingPlaced++;
+        }
+
+        // 2. Wooden A-Frame Café Menu Board (立て看板)
+        if (rng() < 0.38) {
+          const kx = eax + (ebx - eax) * 0.78 + nx * 0.68;
+          const kz = eaz + (ebz - eaz) * 0.78 + nz * 0.68;
+          pushMat(matMenuBoards, kx, 0.48, kz, -eAng + (rng() - 0.5) * 0.45);
+          pushMat(matContactShadows, kx, 0.052, kz, 0, 0.85, 1, 0.85);
+        }
+
+        // 3. Potted Street Planter (鉢植え)
+        if (rng() < 0.46) {
+          const px = eax + (ebx - eax) * 0.32 + nx * 0.48;
+          const pz = eaz + (ebz - eaz) * 0.32 + nz * 0.48;
+          pushMat(matPots, px, 0.24, pz);
+          pushMat(matShrubs, px, 0.62, pz, rng() * 3, 1.0, 0.95, 1.0);
+          pushMat(matContactShadows, px, 0.052, pz, 0, 0.8, 1, 0.8);
+        }
+
+        // 4. Parked Japanese Mamachari Bicycle (自転車)
+        if (rng() < 0.28) {
+          const bx = eax + (ebx - eax) * 0.56 + nx * 0.62;
+          const bz = eaz + (ebz - eaz) * 0.56 + nz * 0.62;
+          const bRot = -eAng + (rng() - 0.5) * 0.3;
+          const cosR = Math.cos(bRot), sinR = Math.sin(bRot);
+          pushMat(matBikeWheels, bx - cosR * 0.48, 0.32, bz + sinR * 0.48, bRot);
+          pushMat(matBikeWheels, bx + cosR * 0.48, 0.32, bz - sinR * 0.48, bRot);
+          pushMat(matBikeFrames, bx, 0.66, bz, bRot);
+          pushMat(matContactShadows, bx, 0.052, bz, bRot, 1.7, 1, 0.75);
+        }
       }
     }
   }
 
-  // 7. Trees (batched via InstancedMesh!)
+  // 8. Richer Multi-Layered Anime Street Trees (trunk + angled fork + 7 varied foliage puffs + contact shadow!)
   for (const t of data.trees || []) {
     const s = t.scale || 1.0;
-    pushMat(matTrunks, t.x, 1.15 * s, t.z, 0, s, s, s);
-    const offsets = [[0, 2.9, 0, 1.0], [0.65, 2.45, 0.35, 0.72], [-0.55, 2.55, -0.4, 0.76], [0.1, 3.55, -0.2, 0.65]];
-    offsets.forEach(([ox, oy, oz, r], idx) => {
-      pushMat(idx % 2 === 0 ? matFoliageA : matFoliageB, t.x + ox * s, oy * s, t.z + oz * s, 0, r * s, r * s, r * s);
-    });
+    const r0 = hashStr(`${t.x}_${t.z}`) % 6;
+    pushMat(matTrunks, t.x, 1.25 * s, t.z, r0, s, s, s);
+    pushMat(matBranches, t.x + 0.22 * s, 2.05 * s, t.z + 0.1 * s, r0, s, s, s, 0, -0.48);
+    pushMat(matContactShadows, t.x, 0.052, t.z, 0, 3.4 * s, 1, 3.4 * s);
+
+    const puffs = [
+      [0.0, 3.05, 0.0, 0.92, 0],
+      [0.72, 2.55, 0.36, 0.68, 1],
+      [-0.64, 2.65, -0.38, 0.74, 0],
+      [0.18, 3.68, -0.18, 0.66, 2],
+      [-0.45, 3.25, 0.52, 0.60, 1],
+      [0.52, 3.15, -0.48, 0.58, 2],
+      [0.05, 2.35, 0.65, 0.52, 0],
+    ];
+    for (const [ox, oy, oz, rad, matIdx] of puffs) {
+      const target = matIdx === 0 ? matFoliageA : matIdx === 1 ? matFoliageB : matFoliageC;
+      pushMat(target, t.x + ox * s, oy * s, t.z + oz * s, r0, rad * s, rad * s * 0.88, rad * s);
+    }
   }
 
   // Flush all InstancedMesh batches!
   const addBatch = (parent, mesh) => { if (mesh) parent.add(mesh); };
+  addBatch(roadsGroup, createInstancedBatch(new THREE.BoxGeometry(1.0, 0.14, 0.26), libs.curbMat, matCurbs, false, true));
   addBatch(polesGroup, createInstancedBatch(new THREE.CylinderGeometry(0.11, 0.17, 7.7, 8), libs.poleMat, matPoles, true));
   addBatch(polesGroup, createInstancedBatch(new THREE.BoxGeometry(1.5, 0.1, 0.1), libs.darkMetalMat, matArms, false));
   addBatch(polesGroup, createInstancedBatch(new THREE.CylinderGeometry(0.24, 0.24, 0.65, 8), libs.poleMat, matTrans, false));
   addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.06, 0.08, 4.4, 6), libs.darkMetalMat, matLampPosts, false));
   addBatch(propsGroup, createInstancedBatch(new THREE.SphereGeometry(0.16, 8, 8), libs.lampBulbMat, matLampBulbs, false));
   addBatch(propsGroup, createInstancedBatch(new THREE.BoxGeometry(3.2, 0.18, 0.12), libs.concreteMat, matGuardrails, false));
-  addBatch(propsGroup, createInstancedBatch(new THREE.BoxGeometry(0.75, 0.55, 0.34), libs.concreteMat, matACUnits, false));
+  addBatch(propsGroup, createInstancedBatch(new THREE.BoxGeometry(0.75, 0.55, 0.34), libs.concreteMat, matACUnits, true));
   addBatch(root, createInstancedBatch(new THREE.CylinderGeometry(0.65, 0.65, 1.45, 10), libs.roofs.kawaraBlue, matTanks, true));
-  addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.14, 0.22, 2.3, 6), libs.trunkMat, matTrunks, true));
-  addBatch(propsGroup, createInstancedBatch(new THREE.IcosahedronGeometry(1.15, 1), libs.foliageA, matFoliageA, true, true));
-  addBatch(propsGroup, createInstancedBatch(new THREE.IcosahedronGeometry(1.15, 1), libs.foliageB, matFoliageB, true, true));
+  addBatch(root, createInstancedBatch(new THREE.BoxGeometry(1.0, 0.16, 0.92), libs.concreteMat, matBalconySlabs, true, true));
+  addBatch(root, createInstancedBatch(new THREE.BoxGeometry(1.0, 0.92, 0.06), libs.darkMetalMat, matBalconyRails, true));
+  addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.025, 0.025, 1.1, 5), libs.darkMetalMat, matStruts, false));
+  addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.22, 0.17, 0.46, 8), libs.potMat, matPots, true));
+  addBatch(propsGroup, createInstancedBatch(new THREE.DodecahedronGeometry(0.38, 1), libs.foliageB, matShrubs, true));
+  addBatch(propsGroup, createInstancedBatch(new THREE.BoxGeometry(0.56, 0.92, 0.42), libs.woodMat, matMenuBoards, true));
+  addBatch(propsGroup, createInstancedBatch(new THREE.SphereGeometry(0.18, 8, 8).scale(1, 1.45, 1), libs.lanternRedMat, matLanternRed, false));
+  addBatch(propsGroup, createInstancedBatch(new THREE.SphereGeometry(0.17, 8, 8).scale(1, 1.35, 1), libs.lanternWarmMat, matLanternWarm, false));
+  addBatch(propsGroup, createInstancedBatch(new THREE.TorusGeometry(0.28, 0.04, 6, 12), libs.darkMetalMat, matBikeWheels, true));
+  addBatch(propsGroup, createInstancedBatch(new THREE.BoxGeometry(1.05, 0.34, 0.14), libs.bikeMats[0], matBikeFrames, true));
+  addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.045, 0.055, 3.1, 6), libs.concreteMat, matMirrorPosts, true));
+  addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.36, 0.36, 0.09, 12).rotateX(Math.PI * 0.5), libs.mirrorGlassMat, matMirrors, false));
+  addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.13, 0.22, 2.5, 7), libs.trunkMat, matTrunks, true));
+  addBatch(propsGroup, createInstancedBatch(new THREE.CylinderGeometry(0.07, 0.11, 1.4, 6), libs.trunkMat, matBranches, true));
+  addBatch(propsGroup, createInstancedBatch(new THREE.IcosahedronGeometry(1.0, 1), libs.foliageA, matFoliageA, true, true));
+  addBatch(propsGroup, createInstancedBatch(new THREE.IcosahedronGeometry(1.0, 1), libs.foliageB, matFoliageB, true, true));
+  addBatch(propsGroup, createInstancedBatch(new THREE.IcosahedronGeometry(1.0, 1), libs.foliageC, matFoliageC, true, true));
+  addBatch(roadsGroup, createInstancedBatch(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), libs.contactShadowMat, matContactShadows, false, false));
 
-  // 8. Golden sunset dust motes
+  // 9. Golden sunset dust motes
   const dustCount = 260;
   const dustPos = new Float32Array(dustCount * 3);
   for (let i = 0; i < dustCount; i++) {
@@ -702,16 +908,16 @@ export function buildCityScene(data, libs, mood) {
   dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
   const dustMat = new THREE.PointsMaterial({
     color: 0xffd58a,
-    size: 0.38,
+    size: 0.36,
     transparent: true,
-    opacity: 0.48,
+    opacity: 0.45,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   const dust = new THREE.Points(dustGeo, dustMat);
   root.add(dust);
 
-  // 9. Silhouetted sunset birds
+  // 10. Silhouetted sunset birds
   const birds = [];
   const birdMat = new THREE.MeshBasicMaterial({ color: 0x261629, side: THREE.DoubleSide });
   for (let i = 0; i < 6; i++) {
@@ -740,6 +946,23 @@ export function buildCityScene(data, libs, mood) {
         td.group.visible = false;
       }
     }
+
+    // Strolling pedestrians
+    for (const w of walkers) {
+      w.t += dt * w.speed * w.dir;
+      if (w.t > 0.96) { w.t = 0.96; w.dir = -1; }
+      else if (w.t < 0.04) { w.t = 0.04; w.dir = 1; }
+      const pos = w.curve.getPointAt(w.t);
+      const tan = w.curve.getTangentAt(w.t);
+      const nx = -tan.z, nz = tan.x;
+      w.group.position.set(pos.x + nx * w.lateral, 0.04, pos.z + nz * w.lateral);
+      w.group.rotation.y = Math.atan2(tan.x * w.dir, tan.z * w.dir);
+      const stride = Math.sin(elapsed * 5.2 + w.phase);
+      w.group.userData.legL.rotation.x = stride * 0.42;
+      w.group.userData.legR.rotation.x = -stride * 0.42;
+      w.group.position.y = 0.04 + Math.abs(stride) * 0.04;
+    }
+
     dust.position.y = Math.sin(elapsed * 0.35) * 0.8;
     dust.position.x = Math.cos(elapsed * 0.2) * 1.2;
     for (const b of birds) {
