@@ -136,6 +136,33 @@ const CAM_PRESETS = {
   },
 };
 
+const GLB_CAM_PRESETS = {
+  overview: {
+    pos: new THREE.Vector3(14, 36, 68),
+    target: new THREE.Vector3(0, 5, -6),
+    fov: 48,
+    walk: false,
+  },
+  shotengai: {
+    pos: new THREE.Vector3(-0.6, 1.78, 34.0),
+    target: new THREE.Vector3(0.4, 4.6, -18.0),
+    fov: 54,
+    walk: true,
+  },
+  viaduct: {
+    pos: new THREE.Vector3(1.6, 1.85, 2.5),
+    target: new THREE.Vector3(-2.2, 7.2, -22.0),
+    fov: 55,
+    walk: true,
+  },
+  alley: {
+    pos: new THREE.Vector3(30.2, 1.72, 6.0),
+    target: new THREE.Vector3(-2.0, 3.6, 5.9),
+    fov: 56,
+    walk: true,
+  },
+};
+
 /* ---------- State ---------- */
 let city = null;
 let activeData = null;
@@ -284,7 +311,8 @@ function setNavMode(mode, keepPos = true) {
 }
 
 function goToPreset(name, instant = false) {
-  const p = CAM_PRESETS[name];
+  const presets = customGlbRoot ? GLB_CAM_PRESETS : CAM_PRESETS;
+  const p = presets[name];
   if (!p) return;
   for (const btn of ui.cameraBar.querySelectorAll('.dock-btn')) {
     btn.classList.toggle('active', btn.dataset.cam === name);
@@ -559,16 +587,19 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
         return;
       }
 
-      // 3. Bridge GLB building facades & ground shopfronts -> Plan 1 3D Parallax Interior Mapping + Sunset Rim!
+      // 3. Bridge GLB upper-floor facades -> Plan 1 3D Parallax Interior Mapping (3x3 bays) + Sunset Rim!
+      //    Keep photo-realistic AI ground storefronts (Mat_PhotoShop_*) untouched so real clothes/cafe interiors stay razor-sharp!
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       for (const m of mats) {
         if (!m || enhancedMats.has(m)) continue;
         const mn = (m.name || '').toLowerCase();
-        if (mn.includes('facade_') || mn.includes('shopfront')) {
-          const isShop = mn.includes('shopfront');
+        if (mn.includes('facade_')) {
           m.envMapIntensity = 1.4;
-          injectBuildingPBR(m, libs.bldUniforms, 4, isShop ? 1 : 4, isShop);
+          injectBuildingPBR(m, libs.bldUniforms, 3, 3, false);
           m.needsUpdate = true;
+          enhancedMats.add(m);
+        } else if (mn.includes('photoshop_')) {
+          m.envMapIntensity = 1.25;
           enhancedMats.add(m);
         }
       }
