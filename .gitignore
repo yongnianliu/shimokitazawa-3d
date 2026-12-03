@@ -1,4 +1,12 @@
 __pycache__/
 *.pyc
 .DS_Store
+raw/
+*.blend
 *.blend1
+*.fbx
+*.obj
+*.mtl
+*.gml
+*.zip
+
