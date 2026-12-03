@@ -107,17 +107,17 @@ def draw_facade_windows(albedo, height, rough, emis, style, seed=10):
                 # Glass pane
                 gx0, gx1 = wx0 + 8, wx1 - 8
                 gy0, gy1 = wy0 + 8, wy1 - 6
-                lit = rng.random() < 0.36
+                lit = rng.random() < 0.34
                 if lit:
                     warm = rng.choice([0, 1, 2])
-                    col = [(1.0, 0.78, 0.44), (1.0, 0.86, 0.62), (0.95, 0.68, 0.36)][warm]
-                    grad = np.linspace(1.0, 0.55, gy1 - gy0, dtype=np.float32)[:, None, None]
-                    albedo[gy0:gy1, gx0:gx1] = np.array(col) * 0.85 * grad
-                    emis[gy0:gy1, gx0:gx1] = np.array(col) * (0.75 + 0.45 * rng.random()) * grad
-                    rough[gy0:gy1, gx0:gx1] = 0.12
+                    col = [(1.0, 0.76, 0.42), (1.0, 0.84, 0.58), (0.95, 0.66, 0.34)][warm]
+                    grad = np.linspace(0.95, 0.42, gy1 - gy0, dtype=np.float32)[:, None, None]
+                    albedo[gy0:gy1, gx0:gx1] = np.array(col) * 0.42 * grad
+                    emis[gy0:gy1, gx0:gx1] = np.array(col) * (0.28 + 0.22 * rng.random()) * grad
+                    rough[gy0:gy1, gx0:gx1] = 0.06  # < 0.16 triggers Web 3D Parallax Interior Mapping!
                 else:
-                    albedo[gy0:gy1, gx0:gx1] = (0.11, 0.13, 0.18)
-                    rough[gy0:gy1, gx0:gx1] = 0.06
+                    albedo[gy0:gy1, gx0:gx1] = (0.08, 0.10, 0.15)
+                    rough[gy0:gy1, gx0:gx1] = 0.05
                 height[gy0:gy1, gx0:gx1] = 0.12
                 # Center vertical sliding door mullion
                 mx = (gx0 + gx1) // 2
@@ -180,30 +180,29 @@ def draw_facade_windows(albedo, height, rough, emis, style, seed=10):
             gx0, gx1 = wx0 + 9, wx1 - 9
             gy0, gy1 = wy0 + 9, wy1 - 9
             r = rng.random()
-            if r < 0.38:
-                # Warm cozy dusk lit Japanese room (ceiling light -> darker floor)
-                warm_pal = [(1.0, 0.78, 0.42), (1.0, 0.85, 0.58), (0.98, 0.68, 0.34)]
+            if r < 0.34:
+                # Subtle warm dusk lit room (calibrated for Web 3D Parallax Interior Mapping!)
+                warm_pal = [(1.0, 0.76, 0.40), (1.0, 0.84, 0.56), (0.98, 0.66, 0.32)]
                 col = np.array(warm_pal[rng.integers(0, len(warm_pal))], dtype=np.float32)
-                grad = np.linspace(1.15, 0.48, gy1 - gy0, dtype=np.float32)[:, None, None]
-                albedo[gy0:gy1, gx0:gx1] = np.clip(col * 0.85 * grad, 0, 1)
-                emis[gy0:gy1, gx0:gx1] = col * (0.70 + 0.55 * rng.random()) * grad
-                rough[gy0:gy1, gx0:gx1] = 0.12
-                # Optional upper curtain / blind strip
+                grad = np.linspace(0.95, 0.38, gy1 - gy0, dtype=np.float32)[:, None, None]
+                albedo[gy0:gy1, gx0:gx1] = np.clip(col * 0.42 * grad, 0, 1)
+                emis[gy0:gy1, gx0:gx1] = col * (0.28 + 0.25 * rng.random()) * grad
+                rough[gy0:gy1, gx0:gx1] = 0.06
                 if rng.random() < 0.45:
                     bh = int((gy1 - gy0) * (0.22 + 0.18 * rng.random()))
                     albedo[gy0 : gy0 + bh, gx0:gx1] *= 0.55
                     emis[gy0 : gy0 + bh, gx0:gx1] *= 0.35
-            elif r < 0.48:
+            elif r < 0.42:
                 # Subtle cool fluorescent studio/office room
-                col = np.array((0.76, 0.86, 1.0), dtype=np.float32)
-                grad = np.linspace(0.9, 0.45, gy1 - gy0, dtype=np.float32)[:, None, None]
-                albedo[gy0:gy1, gx0:gx1] = col * 0.65 * grad
-                emis[gy0:gy1, gx0:gx1] = col * 0.45 * grad
-                rough[gy0:gy1, gx0:gx1] = 0.10
+                col = np.array((0.72, 0.84, 1.0), dtype=np.float32)
+                grad = np.linspace(0.85, 0.38, gy1 - gy0, dtype=np.float32)[:, None, None]
+                albedo[gy0:gy1, gx0:gx1] = col * 0.38 * grad
+                emis[gy0:gy1, gx0:gx1] = col * 0.22 * grad
+                rough[gy0:gy1, gx0:gx1] = 0.06
             else:
-                # Unlit dark glass with subtle sky-reflection gradient (roughness=0.05!)
-                grad = np.linspace(1.25, 0.70, gy1 - gy0, dtype=np.float32)[:, None, None]
-                albedo[gy0:gy1, gx0:gx1] = np.array((0.10, 0.12, 0.17), dtype=np.float32) * grad
+                # Unlit dark glass with sky-reflection specular (roughness=0.05 -> 3D interior + Fresnel!)
+                grad = np.linspace(1.15, 0.65, gy1 - gy0, dtype=np.float32)[:, None, None]
+                albedo[gy0:gy1, gx0:gx1] = np.array((0.08, 0.10, 0.15), dtype=np.float32) * grad
                 rough[gy0:gy1, gx0:gx1] = 0.05
             height[gy0:gy1, gx0:gx1] = 0.15
 
@@ -352,11 +351,11 @@ def generate_shopfront():
             height[wy0:wy1, wx0:wx1] = 0.52 + 0.20 * slat
             rough[wy0:wy1, wx0:wx1] = 0.42
         else:
-            # Warm illuminated glass storefront with interior vertical glow & counter silhouette
-            grad = np.linspace(1.15, 0.45, wy1 - wy0, dtype=np.float32)[:, None, None]
-            albedo[wy0:wy1, wx0:wx1] = np.clip(np.array(glow) * 0.85 * grad, 0, 1)
-            emis[wy0:wy1, wx0:wx1] = np.array(glow) * gstr * grad
-            rough[wy0:wy1, wx0:wx1] = 0.08
+            # Warm illuminated glass storefront (calibrated for Web 3D Parallax Interior Mapping!)
+            grad = np.linspace(0.92, 0.38, wy1 - wy0, dtype=np.float32)[:, None, None]
+            albedo[wy0:wy1, wx0:wx1] = np.clip(np.array(glow) * 0.46 * grad, 0, 1)
+            emis[wy0:wy1, wx0:wx1] = np.array(glow) * (gstr * 0.38) * grad
+            rough[wy0:wy1, wx0:wx1] = 0.06
             height[wy0:wy1, wx0:wx1] = 0.20
             # Lower kickplate / wood wainscoting
             albedo[430:wy1, wx0:wx1] = trim
@@ -394,18 +393,13 @@ def generate_roofs_and_road():
     S = 1024
     yy, xx = np.mgrid[0:S, 0:S]
 
-    # 1. Wet Rain-Slicked Asphalt Road (puddle roughness variation + crisp grit normal)
-    grit = fbm_tile(S, S, base_scale=8, octaves=3, seed=201)
-    puddle_n = fbm_tile(S, S, base_scale=128, octaves=4, seed=202)
-    puddle = np.clip((puddle_n - 0.48) * 5.0, 0.0, 1.0)
-    road_albedo = np.full((S, S, 3), (0.055, 0.058, 0.070), dtype=np.float32) * (0.82 + 0.30 * grit[..., None])
-    # Wet puddles are slightly darker and mirror-smooth (roughness ~ 0.05!)
-    road_albedo *= (1.0 - 0.38 * puddle[..., None])
-    road_rough = 0.42 * (1.0 - puddle) + 0.05 * puddle + 0.06 * grit * (1.0 - puddle)
-    road_h = grit * (1.0 - 0.85 * puddle)
+    # 1. Flat Crisp Micro-Grain Asphalt Road (NO lumpy mud bumps! Fine millimeter grit only)
+    grit = fbm_tile(S, S, base_scale=4, octaves=2, seed=201)
+    road_albedo = np.full((S, S, 3), (0.085, 0.086, 0.098), dtype=np.float32) * (0.92 + 0.14 * grit[..., None])
+    road_rough = np.full((S, S), 0.72, dtype=np.float32) + 0.08 * grit
     save_rgb(road_albedo, OUT_DIR / "road_wet_albedo.png")
-    save_rgb(height_to_normal(road_h, strength=2.6), OUT_DIR / "road_wet_normal.png")
-    save_gray(np.clip(road_rough, 0.04, 0.65), OUT_DIR / "road_wet_rough.png")
+    save_rgb(height_to_normal(grit, strength=0.45), OUT_DIR / "road_wet_normal.png")
+    save_gray(np.clip(road_rough, 0.55, 0.88), OUT_DIR / "road_wet_rough.png")
 
     # 2. Flat Weathered Concrete Roof (membranes + gravel + grime)
     rn1 = fbm_tile(S, S, base_scale=64, octaves=4, seed=301)

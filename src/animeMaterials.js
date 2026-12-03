@@ -215,7 +215,7 @@ export function bakeSkyEnvMap(renderer, skyMesh) {
 }
 
 /* ---------- Building Shader Injection: 3D Parallax Interior Mapping + Ground AO + Sunset Rim ---------- */
-function injectBuildingPBR(mat, bldUniforms, winCols, winRows, isShop = false) {
+export function injectBuildingPBR(mat, bldUniforms, winCols, winRows, isShop = false) {
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, bldUniforms);
     shader.uniforms.uWinCols = { value: winCols };
@@ -253,7 +253,7 @@ function injectBuildingPBR(mat, bldUniforms, winCols, winRows, isShop = false) {
        // Analytical Ray-Box 3D Parallax Interior Mapping (Spider-Man / AAA city technique!)
        vec3 evalParallaxRoom(vec2 uv, vec3 wPos, vec3 wNorm) {
          vec3 N = normalize(wNorm);
-         vec3 T = normalize(vec3(N.z, 0.0, -N.x));
+         vec3 T = normalize(vec3(N.z, 0.0, -N.x) + vec3(1e-4, 0.0, 0.0));
          vec3 B = vec3(0.0, 1.0, 0.0);
          vec3 V = normalize(wPos - cameraPosition);
 

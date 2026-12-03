@@ -7,6 +7,7 @@ import {
   bakeSkyEnvMap,
   createAnimeSky,
   createMaterialLibrary,
+  injectBuildingPBR,
   updateSignGlow,
 } from './animeMaterials.js';
 import { createAmbientAudio } from './ambientAudio.js';
@@ -224,6 +225,8 @@ function mountDistrict(data) {
     customGlbRoot.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
     customGlbRoot = null;
   }
+  customGlbWetMeshes = [];
+  customGlbOutlines = null;
   if (city) {
     scene.remove(city.root);
     city.root.traverse((obj) => {
@@ -423,6 +426,7 @@ ui.chkAO.addEventListener('change', () => {
 });
 ui.chkOutlines.addEventListener('change', () => {
   if (city) city.outlinesGroup.visible = ui.chkOutlines.checked;
+  if (customGlbOutlines) customGlbOutlines.visible = ui.chkOutlines.checked;
 });
 ui.chkPoles.addEventListener('change', () => {
   if (city) city.polesGroup.visible = ui.chkPoles.checked;
@@ -486,6 +490,16 @@ dracoLoader.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/
 gltfLoader.setDRACOLoader(dracoLoader);
 
 let customGlbRoot = null;
+let customGlbWetMeshes = [];
+let customGlbOutlines = null;
+
+function ensureRoadEdgeAttr(geo, val) {
+  if (!geo.attributes.aRoadEdge) {
+    const arr = new Float32Array(geo.attributes.position.count).fill(val);
+    geo.setAttribute('aRoadEdge', new THREE.BufferAttribute(arr, 1));
+  }
+}
+
 async function loadGLBScene(url, label = 'Blender GLB 模型') {
   showToast(`正在加载 ${label}…`, 0);
   try {
@@ -494,20 +508,85 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
       scene.remove(customGlbRoot);
       customGlbRoot.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
     }
+    customGlbWetMeshes = [];
+    customGlbOutlines = null;
     if (city) {
       scene.remove(city.root);
       city = null;
     }
 
     const root = gltf.scene;
+    const outlinesGroup = new THREE.Group();
+    const enhancedMats = new Set();
     let meshCount = 0;
+
     root.traverse((o) => {
-      if (o.isMesh) {
-        o.castShadow = true;
-        o.receiveShadow = true;
-        meshCount++;
+      if (!o.isMesh) return;
+      o.castShadow = true;
+      o.receiveShadow = true;
+      meshCount++;
+
+      const n = (o.name || '').toLowerCase();
+      const matName = (o.material?.name || '').toLowerCase();
+
+      // 1. Bridge GLB roads & wet plaza ground -> Plan 1 real-time planar wet reflection + raindrop ripples!
+      if (n.includes('roads_plateau') || matName.includes('road_wet')) {
+        ensureRoadEdgeAttr(o.geometry, 0.85);
+        o.material = libs.roadMat;
+        o.castShadow = false;
+        customGlbWetMeshes.push(o);
+        return;
+      }
+      if (n.includes('ground_base') || n.includes('sidewalks_plateau') || matName.includes('ground_wet') || matName.includes('sidewalk')) {
+        ensureRoadEdgeAttr(o.geometry, 1.0);
+        // Normalize UVs to [0,1] across 520m so libs.groundMat repeat(60,60) renders crisp 1m sidewalk tiles!
+        const pos = o.geometry.attributes.position;
+        const uvArr = new Float32Array(pos.count * 2);
+        for (let i = 0; i < pos.count; i++) {
+          uvArr[i * 2] = (pos.getX(i) + 260) / 520;
+          uvArr[i * 2 + 1] = (pos.getZ(i) + 260) / 520;
+        }
+        o.geometry.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+        o.material = libs.groundMat;
+        o.castShadow = false;
+        customGlbWetMeshes.push(o);
+        return;
+      }
+
+      // 2. Bridge GLB skyline -> live mood-synced twilight silhouette material
+      if (n.includes('skyline') || matName.includes('skyline')) {
+        o.material = libs.skylineMat;
+        return;
+      }
+
+      // 3. Bridge GLB building facades & ground shopfronts -> Plan 1 3D Parallax Interior Mapping + Sunset Rim!
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) {
+        if (!m || enhancedMats.has(m)) continue;
+        const mn = (m.name || '').toLowerCase();
+        if (mn.includes('facade_') || mn.includes('shopfront')) {
+          const isShop = mn.includes('shopfront');
+          m.envMapIntensity = 1.4;
+          injectBuildingPBR(m, libs.bldUniforms, 4, isShop ? 1 : 4, isShop);
+          m.needsUpdate = true;
+          enhancedMats.add(m);
+        }
+      }
+
+      // 4. Subtle anime ink outlines on Core buildings & Keio Viaduct (toggleable via UI)
+      if (n.includes('buildings_core') || n.includes('viaduct')) {
+        const edges = new THREE.EdgesGeometry(o.geometry, 34);
+        const lines = new THREE.LineSegments(edges, libs.outlineMat);
+        lines.position.copy(o.position);
+        lines.quaternion.copy(o.quaternion);
+        lines.scale.copy(o.scale);
+        outlinesGroup.add(lines);
       }
     });
+
+    outlinesGroup.visible = ui.chkOutlines.checked;
+    root.add(outlinesGroup);
+    customGlbOutlines = outlinesGroup;
 
     // Auto-frame camera nicely to the loaded GLB bounds
     const box = new THREE.Box3().setFromObject(root);
@@ -518,14 +597,18 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
     scene.add(root);
     customGlbRoot = root;
 
-    const span = Math.max(size.x, size.z, 40);
-    camera.position.set(span * 0.52, Math.max(24, size.y * 1.4), span * 0.56);
-    controls.target.set(0, Math.min(8, size.y * 0.25), 0);
-    setNavMode('orbit', true);
+    if (size.x > 400 && size.z > 400) {
+      goToPreset('overview', true);
+    } else {
+      const span = Math.max(size.x, size.z, 40);
+      camera.position.set(span * 0.52, Math.max(24, size.y * 1.4), span * 0.56);
+      controls.target.set(0, Math.min(8, size.y * 0.25), 0);
+      setNavMode('orbit', true);
+    }
 
     ui.title.textContent = label;
-    ui.meta.textContent = `GLB 实景模式 · ${meshCount} 网格 · ${currentMood.label}`;
-    showToast(`已加载 ${label}（${meshCount} 个网格）`);
+    ui.meta.textContent = `PLATEAU M4 实景 · ${meshCount} 网格 · ${currentMood.label}`;
+    showToast(`已加载 ${label}（${meshCount} 网格 · 已接入实时湿地倒影与 3D 假室内）`);
   } catch (err) {
     showToast(`GLB 加载失败：${err.message || '请先在 Mac mini M4 导出 assets/district.glb'}`, 4000);
   }
@@ -667,9 +750,10 @@ function animate(now) {
     controls.update();
   }
 
-  // Real-Time Planar Reflection Pass
-  if (city && ui.chkWet.checked && camera.position.y < 65) {
-    const ok = planarReflector.render(renderer, scene, camera, [city.roadsGroup], 0.42);
+  // Real-Time Planar Reflection Pass (works for BOTH pure-Web city AND Blender PLATEAU GLB!)
+  const wetHideTargets = city ? [city.roadsGroup] : customGlbWetMeshes;
+  if (wetHideTargets.length > 0 && ui.chkWet.checked && camera.position.y < 65) {
+    const ok = planarReflector.render(renderer, scene, camera, wetHideTargets, 0.42);
     libs.roadUniforms.uReflOn.value = ok ? 1.0 : 0.0;
   } else {
     libs.roadUniforms.uReflOn.value = 0.0;

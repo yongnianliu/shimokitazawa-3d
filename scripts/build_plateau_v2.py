@@ -600,16 +600,35 @@ def build_keio_viaduct():
     # Dark steel fascia cornice + warm glowing glass bays divided by vertical steel mullions!
     for side in (-1.0, 1.0):
         off = n_dir * (side * (deck_w * 0.5 + 0.55))
-        # Upper & lower horizontal window frame rails
         add_box(Vector((st_pos.x + off.x, st_pos.y + off.y, deck_z + 3.65)), (st_len - 1.0, 0.26, 0.28), 1, ang)
         add_box(Vector((st_pos.x + off.x, st_pos.y + off.y, deck_z + 1.55)), (st_len - 1.0, 0.26, 0.28), 1, ang)
-        # Warm glowing station glass ribbon recessed slightly behind mullions
         off_g = n_dir * (side * (deck_w * 0.5 + 0.44))
         add_box(Vector((st_pos.x + off_g.x, st_pos.y + off_g.y, deck_z + 2.60)), (st_len - 2.0, 0.14, 1.85), 2, ang)
-        # Crisp dark steel vertical mullions every 3.2m
         for m_off in range(-18, 19, 3):
             mp = st_pos + t_dir * float(m_off) + off
             add_box(Vector((mp.x, mp.y, deck_z + 2.60)), (0.20, 0.28, 2.2), 1, ang)
+
+    # 3D Keio Inokashira Line 1000-Series 3-Car Commuter Train crossing the viaduct!
+    mat_train_body = make_simple_mat("Mat_Train_Silver", (0.76, 0.78, 0.82), roughness=0.28, metallic=0.72)
+    mat_train_stripe = make_simple_mat("Mat_Train_BlueStripe", (0.14, 0.52, 0.78), roughness=0.35, metallic=0.2)
+    train_center = p_start + t_dir * 168.0  # emerging from station canopy into viaduct sunset view!
+    track_off = n_dir * (-1.45)
+    for car_i in (-1, 0, 1):
+        cp = train_center + t_dir * (car_i * 15.6) + track_off
+        # Stainless silver car body
+        add_box(Vector((cp.x, cp.y, deck_z + 1.95)), (14.8, 2.75, 2.85), 3, ang)
+        # Iconic Keio pastel blue stripe along both sides
+        for s in (-1.39, 1.39):
+            sp = cp + n_dir * s
+            add_box(Vector((sp.x, sp.y, deck_z + 1.45)), (14.7, 0.06, 0.32), 4, ang)
+            # Warm glowing passenger windows (5 bays per car)
+            for w_off in (-5.2, -2.6, 0.0, 2.6, 5.2):
+                wp = cp + t_dir * w_off + n_dir * s
+                add_box(Vector((wp.x, wp.y, deck_z + 2.30)), (1.75, 0.08, 0.95), 2, ang)
+        # Roof AC pods
+        for a_off in (-3.5, 3.5):
+            ap = cp + t_dir * a_off
+            add_box(Vector((ap.x, ap.y, deck_z + 3.55)), (2.8, 1.5, 0.42), 1, ang)
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     mesh = bpy.data.meshes.new("Railway_Viaduct_Keio")
@@ -618,9 +637,11 @@ def build_keio_viaduct():
     mesh.materials.append(mat_conc)
     mesh.materials.append(mat_steel)
     mesh.materials.append(mat_st_glow)
+    mesh.materials.append(mat_train_body)
+    mesh.materials.append(mat_train_stripe)
     obj = bpy.data.objects.new("Railway_Viaduct_Keio", mesh)
     col_env.objects.link(obj)
-    print(f"Built 3D Keio Inokashira Elevated Viaduct & Station Canopy ({len(mesh.polygons)} faces)")
+    print(f"Built 3D Keio Inokashira Elevated Viaduct + 1000-Series Train ({len(mesh.polygons)} faces)")
     return obj
 
 
@@ -824,7 +845,232 @@ def build_3d_kitbash_details(core_roof_pads, street_wall_segs, road_obj):
     mesh_pl.materials.append(mat_glow)
     col_props.objects.link(bpy.data.objects.new("Utility_Poles_Lamps", mesh_pl))
 
-    print(f"3D Kitbash Props built: roofs={len(core_roof_pads)}, signboards={len(placed_signs)}, awnings={len(placed_awns)}, utility_poles={min(60, len(pole_pts))}")
+    # 4. 3D Overhead Power Lines (電線) — sagging catenary cables connecting nearby utility poles!
+    mat_wire = make_simple_mat("Mat_Power_Wire", (0.04, 0.04, 0.05), roughness=0.6)
+    bm_wr = bmesh.new()
+    used_poles = pole_pts[:60]
+    wire_edges = set()
+    for i, (x1, y1) in enumerate(used_poles):
+        # Connect to up to 2 nearest poles within 14m..36m
+        dists = []
+        for j, (x2, y2) in enumerate(used_poles):
+            if i == j:
+                continue
+            d = math.hypot(x2 - x1, y2 - y1)
+            if 12.0 <= d <= 38.0:
+                dists.append((d, j))
+        dists.sort()
+        for _, j in dists[:2]:
+            key = (min(i, j), max(i, j))
+            if key in wire_edges:
+                continue
+            wire_edges.add(key)
+            pA = Vector((x1, y1, 7.65))
+            pB = Vector((used_poles[j][0], used_poles[j][1], 7.65))
+            dir_v = (pB - pA)
+            span_l = dir_v.length
+            n_perp = Vector((-dir_v.y, dir_v.x, 0.0)).normalized()
+            # 3 parallel sagging cable strands per span
+            for strand_off, z_off, sag in [(-0.55, 0.05, 0.55), (0.0, 0.12, 0.45), (0.55, 0.0, 0.65)]:
+                segs = 6
+                prev_p = None
+                for s in range(segs + 1):
+                    t = s / segs
+                    pt = pA.lerp(pB, t) + n_perp * strand_off
+                    pt.z += z_off - sag * 4.0 * t * (1.0 - t)
+                    if prev_p is not None:
+                        dv = pt - prev_p
+                        sl = dv.length
+                        if sl > 0.05:
+                            # Thin 3.5cm ribbon/bar visible crisply against the sunset sky!
+                            c_mid = 0.5 * (prev_p + pt)
+                            ang_z = math.atan2(dv.y, dv.x)
+                            pitch = -math.asin(max(-0.99, min(0.99, dv.z / sl)))
+                            res = bmesh.ops.create_cube(bm_wr, size=1.0)
+                            bmesh.ops.scale(bm_wr, vec=(sl + 0.02, 0.042, 0.042), verts=res["verts"])
+                            rot_m = Matrix.Rotation(ang_z, 3, "Z") @ Matrix.Rotation(pitch, 3, "Y")
+                            bmesh.ops.rotate(bm_wr, matrix=rot_m, verts=res["verts"])
+                            bmesh.ops.translate(bm_wr, vec=c_mid, verts=res["verts"])
+                    prev_p = pt
+    bmesh.ops.recalc_face_normals(bm_wr, faces=bm_wr.faces)
+    mesh_wr = bpy.data.meshes.new("Overhead_PowerLines_3D")
+    bm_wr.to_mesh(mesh_wr)
+    bm_wr.free()
+    mesh_wr.materials.append(mat_wire)
+    col_props.objects.link(bpy.data.objects.new("Overhead_PowerLines_3D", mesh_wr))
+
+    # 5. 3D Balconies + Railings + Wall-Mounted AC Units + Glowing Red/Warm Lanterns (提灯) + Vending Machines (自販機)
+    mat_balc = make_simple_mat("Mat_Balcony_Slab", (0.56, 0.55, 0.53), roughness=0.76)
+    mat_rail = make_simple_mat("Mat_Balcony_Rail", (0.14, 0.15, 0.18), roughness=0.38, metallic=0.70)
+    mat_ac = make_simple_mat("Mat_AC_Unit", (0.72, 0.71, 0.68), roughness=0.60)
+    mat_lan_red = make_simple_mat("Mat_Lantern_Red", (0.95, 0.22, 0.14), roughness=0.35, emission=(1.0, 0.26, 0.12), emis_strength=2.8)
+    mat_lan_warm = make_simple_mat("Mat_Lantern_Warm", (1.0, 0.85, 0.56), roughness=0.35, emission=(1.0, 0.72, 0.34), emis_strength=2.5)
+    mat_vend_body = make_simple_mat("Mat_Vending_Body", (0.86, 0.88, 0.90), roughness=0.32, metallic=0.25)
+    mat_vend_glow = make_simple_mat("Mat_Vending_Glow", (0.88, 0.96, 1.0), roughness=0.12, emission=(0.76, 0.90, 1.0), emis_strength=3.0)
+
+    bm_det = bmesh.new()
+
+    def add_rot_box(bm_t, center, size, ang_z, mat_i):
+        res = bmesh.ops.create_cube(bm_t, size=1.0)
+        bmesh.ops.scale(bm_t, vec=size, verts=res["verts"])
+        bmesh.ops.rotate(bm_t, matrix=Matrix.Rotation(ang_z, 3, "Z"), verts=res["verts"])
+        bmesh.ops.translate(bm_t, vec=center, verts=res["verts"])
+        for v in res["verts"]:
+            for f in v.link_faces:
+                f.material_index = mat_i
+
+    balc_count = lan_count = vend_count = 0
+    placed_balc = []
+    placed_vend = []
+    for p0, p1, n2, bh, h_seed in street_wall_segs:
+        mid = 0.5 * (p0 + p1)
+        if abs(mid.x) > 125.0 or abs(mid.y) > 125.0:
+            continue
+        if too_close_to_cameras(mid.x, mid.y, 4.2):
+            continue
+        n3 = Vector((n2.x, n2.y, 0.0)).normalized()
+        t3 = (p1 - p0)
+        seg_len = t3.length
+        t3.normalize()
+        ang = math.atan2(n3.y, n3.x)
+
+        # Projecting 3D Balconies + AC outdoor unit on 2F / 3F!
+        if bh >= 7.0 and seg_len >= 3.6 and all((Vector((mid.x, mid.y)) - q).length > 6.0 for q in placed_balc) and balc_count < 95:
+            placed_balc.append(Vector((mid.x, mid.y)))
+            bw = min(seg_len - 0.8, 3.8)
+            floors_to_add = [3.65, 6.85] if bh >= 10.5 else [3.65]
+            for fz in floors_to_add:
+                bc = Vector((mid.x, mid.y, fz)) + n3 * 0.48
+                # Concrete floor slab
+                add_rot_box(bm_det, bc, (0.96, bw, 0.16), ang, 0)
+                # Top handrail + bottom bar + corner posts
+                add_rot_box(bm_det, bc + n3 * 0.44 + Vector((0, 0, 1.02)), (0.06, bw, 0.06), ang, 1)
+                add_rot_box(bm_det, bc + n3 * 0.44 + Vector((0, 0, 0.52)), (0.04, bw, 0.04), ang, 1)
+                for side_t in (-bw * 0.48, 0.0, bw * 0.48):
+                    add_rot_box(bm_det, bc + n3 * 0.44 + t3 * side_t + Vector((0, 0, 0.52)), (0.05, 0.05, 1.04), ang, 1)
+                # Wall-mounted AC outdoor unit tucked inside balcony corner
+                ac_p = bc + t3 * (bw * 0.34) + Vector((0, 0, 0.40))
+                add_rot_box(bm_det, ac_p, (0.34, 0.72, 0.56), ang, 2)
+                balc_count += 1
+
+        # Glowing Red & Warm Izakaya Paper Lanterns (提灯) hanging at Z=2.55m
+        if seg_len >= 3.4 and (h_seed % 3 == 0) and lan_count < 110:
+            l_mat = 3 if (h_seed % 2 == 0) else 4
+            for off_t in (-0.85, 0.85):
+                lp = Vector((mid.x, mid.y, 2.55)) + n3 * 0.42 + t3 * off_t
+                res = bmesh.ops.create_icosphere(bm_det, subdivisions=1, radius=0.17)
+                bmesh.ops.scale(bm_det, vec=(1.0, 1.0, 1.45), verts=res["verts"])
+                bmesh.ops.translate(bm_det, vec=lp, verts=res["verts"])
+                for v in res["verts"]:
+                    for f in v.link_faces:
+                        f.material_index = l_mat
+                lan_count += 1
+
+        # Illuminated Japanese Vending Machines (自販機) along street walls
+        if seg_len >= 3.8 and all((Vector((mid.x, mid.y)) - q).length > 14.0 for q in placed_vend) and vend_count < 32:
+            vp = Vector((mid.x, mid.y, 0.92)) + n3 * 0.42 + t3 * (seg_len * 0.28)
+            if not too_close_to_cameras(vp.x, vp.y, 6.0):
+                placed_vend.append(Vector((mid.x, mid.y)))
+                add_rot_box(bm_det, vp, (0.72, 1.08, 1.84), ang, 5)
+                # Glowing front beverage display window
+                add_rot_box(bm_det, vp + n3 * 0.36 + Vector((0, 0, 0.25)), (0.06, 0.90, 0.92), ang, 6)
+                vend_count += 1
+
+    bmesh.ops.recalc_face_normals(bm_det, faces=bm_det.faces)
+    mesh_det = bpy.data.meshes.new("Street_Architectural_Details_3D")
+    bm_det.to_mesh(mesh_det)
+    bm_det.free()
+    for m in (mat_balc, mat_rail, mat_ac, mat_lan_red, mat_lan_warm, mat_vend_body, mat_vend_glow):
+        mesh_det.materials.append(m)
+    col_props.objects.link(bpy.data.objects.new("Street_Architectural_Details_3D", mesh_det))
+
+    # 6. Multi-Branch Dusk Street Trees (榉树 / 银杏 / 秋枫) in open plazas & wider corners
+    mat_trunk = make_simple_mat("Mat_Tree_Trunk", (0.20, 0.14, 0.10), roughness=0.88)
+    mat_leaf_grn = make_simple_mat("Mat_Leaf_Zelkova", (0.14, 0.28, 0.14), roughness=0.72)
+    mat_leaf_gld = make_simple_mat("Mat_Leaf_Ginkgo", (0.68, 0.50, 0.14), roughness=0.68)
+    mat_leaf_red = make_simple_mat("Mat_Leaf_Maple", (0.58, 0.18, 0.12), roughness=0.70)
+    mat_planter = make_simple_mat("Mat_Planter_Concrete", (0.36, 0.35, 0.34), roughness=0.82)
+
+    bm_tr = bmesh.new()
+    tree_spots = []
+    for poly in road_obj.data.polygons:
+        c = poly.center
+        if abs(c.x) > 120.0 or abs(c.y) > 120.0 or poly.area < 18.0:
+            continue
+        v0 = road_obj.data.vertices[poly.vertices[0]].co
+        tx, ty = v0.x, v0.y
+        if too_close_to_cameras(tx, ty, 9.5):
+            continue
+        if all((tx - qx) ** 2 + (ty - qy) ** 2 > 18.0 ** 2 for qx, qy in tree_spots):
+            tree_spots.append((tx, ty))
+    # Add hero plaza trees near the viaduct station square (clear of camera eye!)
+    for px, py in [(-6.0, -8.0), (22.0, -4.0), (-26.0, -14.0), (4.0, -32.0), (-38.0, -46.0)]:
+        if not too_close_to_cameras(px, py, 8.5):
+            tree_spots.append((px, py))
+
+    for ti, (tx, ty) in enumerate(tree_spots[:34]):
+        rng = random.Random(500 + ti)
+        sc = rng.uniform(0.85, 1.25)
+        leaf_mi = [1, 1, 2, 3][ti % 4]
+        # Concrete tree planter curb at ground Z=0..0.42
+        pl = bmesh.ops.create_cube(bm_tr, size=1.0)
+        bmesh.ops.scale(bm_tr, vec=(1.35, 1.35, 0.42), verts=pl["verts"])
+        bmesh.ops.translate(bm_tr, vec=(tx, ty, 0.21), verts=pl["verts"])
+        for v in pl["verts"]:
+            for f in v.link_faces:
+                f.material_index = 4
+        # Main tapered trunk
+        tr = bmesh.ops.create_cone(bm_tr, cap_ends=True, cap_tris=False, segments=6, radius1=0.16 * sc, radius2=0.09 * sc, depth=2.9 * sc)
+        bmesh.ops.translate(bm_tr, vec=(tx, ty, 1.55 * sc), verts=tr["verts"])
+        for v in tr["verts"]:
+            for f in v.link_faces:
+                f.material_index = 0
+        # 4 organic layered foliage crown clusters (zelkova / ginkgo / maple!)
+        for bi in range(4):
+            ang_b = bi * 1.57 + rng.uniform(-0.35, 0.35)
+            rad_b = rng.uniform(0.65, 1.15) * sc
+            bx = tx + math.cos(ang_b) * rad_b
+            by = ty + math.sin(ang_b) * rad_b
+            bz = (3.4 + rng.uniform(0.0, 1.1)) * sc
+            can = bmesh.ops.create_icosphere(bm_tr, subdivisions=1, radius=rng.uniform(1.15, 1.55) * sc)
+            bmesh.ops.scale(bm_tr, vec=(1.1, 0.95, 0.78), verts=can["verts"])
+            bmesh.ops.translate(bm_tr, vec=(bx, by, bz), verts=can["verts"])
+            for v in can["verts"]:
+                for f in v.link_faces:
+                    f.material_index = leaf_mi
+
+    bmesh.ops.recalc_face_normals(bm_tr, faces=bm_tr.faces)
+    mesh_tr = bpy.data.meshes.new("Trees_Street_3D")
+    bm_tr.to_mesh(mesh_tr)
+    bm_tr.free()
+    for m in (mat_trunk, mat_leaf_grn, mat_leaf_gld, mat_leaf_red, mat_planter):
+        mesh_tr.materials.append(m)
+    col_props.objects.link(bpy.data.objects.new("Trees_Street_3D", mesh_tr))
+
+    # 7. Crisp White Crosswalk Stripes (横断歩道) at key Core street spots (Z = 0.048)
+    mat_mark = make_simple_mat("Mat_Road_Marking", (0.82, 0.80, 0.78), roughness=0.55)
+    bm_mk = bmesh.new()
+    cw_spots = [(-44.0, -50.0, 42.0), (-24.0, -28.0, 42.0), (19.5, -24.0, 0.0), (0.0, -14.0, -10.0)]
+    for cx, cy, deg in cw_spots:
+        rad = math.radians(deg)
+        for s in range(-3, 4):
+            res = bmesh.ops.create_cube(bm_mk, size=1.0)
+            bmesh.ops.scale(bm_mk, vec=(3.2, 0.42, 0.012), verts=res["verts"])
+            bmesh.ops.translate(bm_mk, vec=(0.0, s * 0.85, 0.0), verts=res["verts"])
+            bmesh.ops.rotate(bm_mk, matrix=Matrix.Rotation(rad, 3, "Z"), verts=res["verts"])
+            bmesh.ops.translate(bm_mk, vec=(cx, cy, 0.048), verts=res["verts"])
+    bmesh.ops.recalc_face_normals(bm_mk, faces=bm_mk.faces)
+    mesh_mk = bpy.data.meshes.new("Road_Markings_3D")
+    bm_mk.to_mesh(mesh_mk)
+    bm_mk.free()
+    mesh_mk.materials.append(mat_mark)
+    col_props.objects.link(bpy.data.objects.new("Road_Markings_3D", mesh_mk))
+
+    print(
+        f"3D Kitbash v3 built: roofs={len(core_roof_pads)}, signboards={len(placed_signs)}, "
+        f"awnings={len(placed_awns)}, poles={len(used_poles)}, wire_spans={len(wire_edges)}, "
+        f"balconies={balc_count}, lanterns={lan_count}, vending={vend_count}, trees={min(34, len(tree_spots))}"
+    )
 
 
 def main():
