@@ -554,8 +554,8 @@ export function injectWetReflectionOnArtistRoad(mat, roadUniforms) {
            float aPuddle = smoothstep(0.37, 0.27, pN) * uWetness;
            float aDamp = smoothstep(0.56, 0.35, pN) * uWetness;
 
-           // Realistic damp Tokyo asphalt (preserves yellow lines, texture & Cycles GI light pools!)
-           diffuseColor.rgb *= mix(0.78, 0.42, aPuddle * 0.72 + aDamp * 0.35);`
+           // Realistic Tokyo asphalt: dry matte at wetness=0, dark wet/puddle pools as wetness rises!
+           diffuseColor.rgb *= mix(0.96, 0.42, aPuddle * 0.72 + aDamp * 0.35);`
         )
         .replace(
           '#include <roughnessmap_fragment>',
@@ -605,6 +605,7 @@ export function createRealisticHDRISky(hdrTex) {
     uYaw: { value: 1.95 },
     uTint: { value: new THREE.Color(0.68, 0.80, 1.12) },
     uHorizonTint: { value: new THREE.Color(1.18, 0.80, 0.62) },
+    uOvercast: { value: 0.0 },
   };
 
   const mat = new THREE.ShaderMaterial({
@@ -626,6 +627,7 @@ export function createRealisticHDRISky(hdrTex) {
       uniform float uYaw;
       uniform vec3 uTint;
       uniform vec3 uHorizonTint;
+      uniform float uOvercast;
       varying vec3 vWorldDir;
 
       const float PI = 3.14159265359;
@@ -640,6 +642,13 @@ export function createRealisticHDRISky(hdrTex) {
         float h = smoothstep(0.02, 0.34, max(d.y, 0.0));
         vec3 grade = mix(uHorizonTint, uTint, h);
         col *= grade * uExposure;
+
+        // Overcast / rainy / foggy / snowy atmospheric diffusion
+        if (uOvercast > 0.01) {
+          float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          vec3 overcastCol = vec3(lum * 0.94, lum * 0.98, lum * 1.08);
+          col = mix(col, overcastCol, clamp(uOvercast * 0.75, 0.0, 0.85));
+        }
 
         // Darken below horizon cleanly so no bright reflection bleeds under ground apron
         col *= smoothstep(-0.08, 0.02, d.y);

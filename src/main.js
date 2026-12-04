@@ -18,6 +18,7 @@ import { createAmbientAudio } from './ambientAudio.js';
 import { buildCityScene } from './cityBuilder.js';
 import { fetchLiveOSM } from './osmLoader.js';
 import { createHDRPipeline, createPlanarReflector } from './postFx.js';
+import { WEATHER_PRESETS, createWeatherFX, sampleTOD } from './todWeather.js';
 
 /* =========================================================
  *  下北沢・雨后黄昏 3D (v4.1 Web 标杆 + Mac mini M4 GLB 预览桥接)
@@ -52,6 +53,16 @@ const ui = {
   btnPickGlb: $('btn-pick-glb'),
   fileGlb: $('file-glb'),
   toast: $('toast'),
+  rngTod: $('rng-tod'),
+  todClock: $('tod-clock'),
+  todPeriod: $('tod-period'),
+  todBar: $('tod-bar'),
+  chkTodAuto: $('chk-tod-auto'),
+  weatherBar: $('weather-bar'),
+  rngWeatherInt: $('rng-weather-int'),
+  valWeatherInt: $('val-weather-int'),
+  rngWetness: $('rng-wetness'),
+  valWetness: $('val-wetness'),
 };
 
 /* ---------- Renderer ---------- */
@@ -79,12 +90,20 @@ const hdrPipeline = createHDRPipeline(renderer);
 const planarReflector = createPlanarReflector(0.044);
 const ambientAudio = createAmbientAudio();
 
-/* ---------- Lighting, Sky & PMREM IBL ---------- */
+/* ---------- Lighting, Sky, Weather & PMREM IBL ---------- */
 let currentMoodKey = 'sunset';
-let currentMood = MOODS[currentMoodKey];
+let currentTodHours = 17.25;
+let currentWeatherKey = 'afterrain';
+let currentWeatherInt = 0.35;
+let currentWetness = 0.78;
+let todAutoPlay = false;
+let lastIblBakeMs = 0;
+let currentMood = sampleTOD(currentTodHours);
 
 const sky = createAnimeSky(currentMood);
 scene.add(sky.mesh);
+
+const weatherFX = createWeatherFX(scene);
 
 const hemiLight = new THREE.HemisphereLight(currentMood.hemiSky, currentMood.hemiGround, currentMood.hemiIntensity);
 scene.add(hemiLight);
@@ -191,92 +210,191 @@ function showToast(msg, duration = 2600) {
   if (duration > 0) showToast._t = setTimeout(() => ui.toast.classList.add('hidden'), duration);
 }
 
-/* ---------- Apply Mood ---------- */
-function applyMood(key) {
-  currentMoodKey = key;
-  currentMood = MOODS[key];
-  const m = currentMood;
+const MOOD_TO_HOURS = { sunset: 17.25, magic: 17.833, bluehour: 18.417 };
+const _fogCol = new THREE.Color();
+const _overcastFog = new THREE.Color();
+
+function updateMetaBadge() {
+  const wp = WEATHER_PRESETS[currentWeatherKey];
+  if (city) {
+    ui.meta.textContent = `${city.stats.core} 栋建筑 · ${currentMood.label} · ${wp.label}`;
+  } else if (customGlbRoot) {
+    ui.meta.textContent = customGlbGiMats.length > 0
+      ? `2K PBR · M4 GI · ${currentMood.label} · ${wp.label}`
+      : `写实 3D 实景 · ${currentMood.label} · ${wp.label}`;
+  }
+}
+
+/* ---------- Unified Real-Time TOD + Weather Application ---------- */
+function applyEnvironment({ rebuildIBL = true } = {}) {
+  const tod = sampleTOD(currentTodHours);
+  const wp = WEATHER_PRESETS[currentWeatherKey] || WEATHER_PRESETS.afterrain;
+  const wInt = currentWeatherInt;
+  const skyDim = THREE.MathUtils.lerp(1.0, wp.skyDim, wInt);
+  const sunDim = THREE.MathUtils.lerp(1.0, wp.sunDim, wInt);
+  const fogAdd = wp.fogBoost * wInt;
+  const overcast = (currentWeatherKey === 'rain' || currentWeatherKey === 'fog' || currentWeatherKey === 'snow') ? wInt : 0.0;
+
+  currentMood = {
+    ...tod,
+    bloomStrength: tod.bloomStrength + wp.bloomBoost * wInt,
+    godRayStrength: tod.godRayStrength * Math.max(0.0, 1.0 - overcast * 0.85),
+    exposure: tod.exposure * THREE.MathUtils.lerp(1.0, 0.92, overcast * 0.5),
+  };
 
   const isGlb = Boolean(customGlbRoot);
   const hasGI = isGlb && customGlbGiMats.length > 0;
-  sunLight.position.copy(m.sunDir).multiplyScalar(isGlb ? 48 : 170);
-  sunLight.color.setHex(m.sunColor);
-  sunLight.intensity = isGlb ? (hasGI ? m.sunIntensity * 0.22 : m.sunIntensity * 0.78) : m.sunIntensity;
+  // Smooth daytime factor (0 at dusk/night, 1 at bright daytime 08:30-15:30)
+  const dayFactor = THREE.MathUtils.smoothstep(tod.sunElDeg, 8.0, 32.0);
 
-  // When Cycles GI lightMap is active, keep flat ambient near-zero so baked path-traced shadows & bounce stay crisp!
-  hemiLight.color.setHex(isGlb ? 0x5c7399 : m.hemiSky);
-  hemiLight.groundColor.setHex(isGlb ? 0x10131c : m.hemiGround);
-  hemiLight.intensity = isGlb ? (hasGI ? 0.04 : 0.22) : m.hemiIntensity;
-
-  fillLight.color.setHex(m.fillColor);
-  fillLight.intensity = isGlb ? (hasGI ? 0.0 : 0.12) : m.fillIntensity;
+  sunLight.position.copy(tod.sunDir).multiplyScalar(isGlb ? 48 : 170);
+  sunLight.color.setHex(tod.sunColor);
+  if (isGlb && hasGI) {
+    // At daytime, bring real sun shadows + clean skylight forward; at dusk/night, let Cycles M4 GI lead!
+    const glbSunRatio = THREE.MathUtils.lerp(0.22, 0.78, dayFactor);
+    sunLight.intensity = tod.sunIntensity * glbSunRatio * sunDim;
+    hemiLight.color.setHex(tod.hemiSky);
+    hemiLight.groundColor.setHex(tod.hemiGround);
+    hemiLight.intensity = THREE.MathUtils.lerp(0.05, 0.58, dayFactor) * skyDim + overcast * 0.14;
+    fillLight.color.setHex(tod.fillColor);
+    fillLight.intensity = THREE.MathUtils.lerp(0.0, 0.28, dayFactor) * skyDim;
+  } else {
+    sunLight.intensity = (isGlb ? tod.sunIntensity * 0.78 : tod.sunIntensity) * sunDim;
+    hemiLight.color.setHex(isGlb ? 0x5c7399 : tod.hemiSky);
+    hemiLight.groundColor.setHex(isGlb ? 0x10131c : tod.hemiGround);
+    hemiLight.intensity = (isGlb ? 0.22 : tod.hemiIntensity) * skyDim;
+    fillLight.color.setHex(tod.fillColor);
+    fillLight.intensity = (isGlb ? 0.12 : tod.fillIntensity) * skyDim;
+  }
 
   if (hasGI) {
-    // lightmap_gi.webp encodes linear HDR irradiance [0..2.5] in sRGB; 2.5*PI = exact 1:1 Cycles brightness
-    const giScale = key === 'sunset' ? 2.75 : (key === 'bluehour' ? 1.95 : 2.60);
-    const giInt = giScale * Math.PI;
+    const giInt = tod.giScale * Math.PI * THREE.MathUtils.lerp(1.0, 0.76, overcast * 0.7);
     for (const gm of customGlbGiMats) gm.lightMapIntensity = giInt;
   }
-
-  // Sync realistic PolyHaven HDRI sky dome & cool urban horizon silhouettes in GLB mode
-  if (isGlb && realisticSky) {
-    const skyCfg =
-      key === 'sunset'
-        ? { exp: 0.94, tint: [1.02, 0.94, 0.86], horiz: [1.28, 0.86, 0.60], fog: 0x1c202c, skyHex: 0x2c303f }
-        : key === 'bluehour'
-          ? { exp: 0.38, tint: [0.44, 0.60, 1.06], horiz: [0.74, 0.70, 0.94], fog: 0x101524, skyHex: 0x161c2a }
-          : { exp: 0.66, tint: [0.68, 0.80, 1.12], horiz: [1.18, 0.80, 0.62], fog: 0x151a28, skyHex: 0x222938 };
-    realisticSky.uniforms.uExposure.value = skyCfg.exp;
-    realisticSky.uniforms.uTint.value.setRGB(...skyCfg.tint);
-    realisticSky.uniforms.uHorizonTint.value.setRGB(...skyCfg.horiz);
-    scene.fog.color.setHex(skyCfg.fog);
-    scene.fog.density = 0.0010;
-    libs.skylineMat.color.setHex(skyCfg.skyHex);
-  } else {
-    // Eliminate pink haze inside the 16m alleyway (keep clean subtle dark atmospheric depth!)
-    scene.fog.color.setHex(isGlb ? 0x181c2b : m.fogColor);
-    scene.fog.density = isGlb ? 0.0012 : m.fogDensity;
-    libs.skylineMat.color.setHex(m.skylineColor);
+  for (const item of customGlbEmisMats) {
+    // Emissive shop signs & lanterns dim in bright midday sun and glow richly from dusk through night!
+    item.mat.emissiveIntensity = item.base * tod.emisScale * (1.0 + overcast * 0.22);
+  }
+  for (const pl of customGlbPointLights) {
+    pl.light.intensity = pl.base * tod.pointScale;
   }
 
-  sky.uniforms.uTop.value.setHex(m.skyTop);
-  sky.uniforms.uMid.value.setHex(m.skyMid);
-  sky.uniforms.uHorizon.value.setHex(m.skyHorizon);
-  sky.uniforms.uCloudDark.value.setHex(m.cloudDark);
-  sky.uniforms.uCloudLit.value.setHex(m.cloudLit);
-  sky.uniforms.uSunDir.value.copy(m.sunDir);
+  // Sync realistic PolyHaven HDRI sky dome & atmospheric fog
+  if (isGlb && realisticSky) {
+    realisticSky.uniforms.uExposure.value = tod.hdrExp * skyDim;
+    realisticSky.uniforms.uTint.value.setRGB(...tod.hdrTint);
+    realisticSky.uniforms.uHorizonTint.value.setRGB(...tod.hdrHoriz);
+    realisticSky.uniforms.uOvercast.value = overcast;
+    // Gently shift cloud azimuth as the sun moves across the day
+    realisticSky.uniforms.uYaw.value = 1.95 + THREE.MathUtils.degToRad(tod.sunAzDeg - 264) * 0.45;
 
-  libs.bldUniforms.uSunDirW.value.copy(m.sunDir);
-  libs.bldUniforms.uRimCol.value.setHex(m.rimColor);
-  libs.bldUniforms.uRimStr.value = ui.chkAO.checked ? m.rimStrength : 0.0;
-  libs.bldUniforms.uWinGlow.value = m.windowGlow;
-  libs.roadUniforms.uSunDirW.value.copy(m.sunDir);
-  libs.roadUniforms.uSunColW.value.setHex(m.sunColor);
+    _fogCol.setHex(tod.fogColor);
+    if (currentWeatherKey === 'fog' || currentWeatherKey === 'snow' || currentWeatherKey === 'rain') {
+      const fogLum = THREE.MathUtils.lerp(0.14, 0.78, dayFactor);
+      _overcastFog.setRGB(
+        fogLum * (currentWeatherKey === 'snow' ? 0.96 : 0.88),
+        fogLum * (currentWeatherKey === 'snow' ? 0.99 : 0.92),
+        fogLum * (currentWeatherKey === 'snow' ? 1.06 : 1.02),
+      );
+      _fogCol.lerp(_overcastFog, Math.min(0.85, wInt * 0.9));
+    } else if (dayFactor < 0.25) {
+      _fogCol.multiplyScalar(0.32);
+    }
+    scene.fog.color.copy(_fogCol);
+    scene.fog.density = 0.0010 + fogAdd * (currentWeatherKey === 'fog' ? 1.85 : 1.15);
+    libs.skylineMat.color.setHex(tod.skylineColor);
+  } else {
+    _fogCol.setHex(tod.fogColor);
+    if (overcast > 0.05) {
+      const fogLum = THREE.MathUtils.lerp(0.18, 0.80, dayFactor);
+      _overcastFog.setRGB(fogLum * 0.90, fogLum * 0.94, fogLum * 1.04);
+      _fogCol.lerp(_overcastFog, overcast * 0.75);
+    }
+    scene.fog.color.copy(_fogCol);
+    scene.fog.density = (isGlb ? 0.0012 : tod.fogDensity) + fogAdd;
+    libs.skylineMat.color.setHex(tod.skylineColor);
+  }
 
-  libs.outlineMat.color.setHex(m.outlineColor);
+  sky.uniforms.uTop.value.setHex(tod.skyTop);
+  sky.uniforms.uMid.value.setHex(tod.skyMid);
+  sky.uniforms.uHorizon.value.setHex(tod.skyHorizon);
+  sky.uniforms.uCloudDark.value.setHex(tod.cloudDark);
+  sky.uniforms.uCloudLit.value.setHex(tod.cloudLit);
+  sky.uniforms.uSunDir.value.copy(tod.sunDir);
+
+  libs.bldUniforms.uSunDirW.value.copy(tod.sunDir);
+  libs.bldUniforms.uRimCol.value.setHex(tod.rimColor);
+  libs.bldUniforms.uRimStr.value = ui.chkAO.checked ? tod.rimStrength * sunDim : 0.0;
+  libs.bldUniforms.uWinGlow.value = tod.windowGlow;
+  libs.roadUniforms.uSunDirW.value.copy(tod.sunDir);
+  libs.roadUniforms.uSunColW.value.setHex(tod.sunColor);
+  libs.roadUniforms.uWetness.value = ui.chkWet.checked ? currentWetness : 0.0;
+
+  libs.outlineMat.color.setHex(0x20152a);
 
   for (const mat of libs.litMaterials) {
     mat.emissiveIntensity =
       mat === libs.shopfrontMat
-        ? m.windowGlow * 1.45
+        ? tod.windowGlow * 1.45
         : (mat === libs.vendEmisMat || mat === libs.lanternRedMat || mat === libs.lanternWarmMat)
-          ? m.lampGlow * 1.1
-          : m.windowGlow;
+          ? tod.lampGlow * 1.1
+          : tod.windowGlow;
   }
-  updateSignGlow(m.lampGlow);
+  updateSignGlow(tod.lampGlow);
 
   if (city) {
-    for (const sp of city.lampSprites) sp.material.opacity = Math.min(0.85, m.lampGlow * 0.4);
-    for (const pl of city.streetLights) pl.intensity = 16 + m.lampGlow * 14;
-    city.dustMat.opacity = key === 'bluehour' ? 0.22 : 0.48;
+    for (const sp of city.lampSprites) sp.material.opacity = Math.min(0.85, tod.lampGlow * 0.4);
+    for (const pl of city.streetLights) pl.intensity = 10 + tod.lampGlow * 16;
+    city.dustMat.opacity = currentWeatherKey === 'clear' || currentWeatherKey === 'afterrain' ? 0.35 : 0.12;
   }
 
-  // Re-bake live sunset sky into PMREM IBL so glass windows & wet puddles reflect current mood!
-  rebuildEnvMap();
+  weatherFX.setWeather(currentWeatherKey, currentWeatherInt);
+  ambientAudio.setRainLevel(currentWeatherKey === 'rain' ? currentWeatherInt : 0.0);
+
+  // Throttled PMREM rebuild so dragging the 24h TOD slider stays butter-smooth at 60fps
+  const nowMs = performance.now();
+  if (rebuildIBL || nowMs - lastIblBakeMs > 160) {
+    rebuildEnvMap();
+    lastIblBakeMs = nowMs;
+  }
+
+  // Sync UI controls & clock readouts
+  ui.todClock.textContent = tod.clock;
+  ui.todPeriod.textContent = tod.label.split(' ')[0];
+  if (document.activeElement !== ui.rngTod) ui.rngTod.value = currentTodHours.toFixed(2);
 
   for (const btn of ui.moodBar.querySelectorAll('.mood-btn')) {
-    btn.classList.toggle('active', btn.dataset.mood === key);
+    const targetH = MOOD_TO_HOURS[btn.dataset.mood];
+    btn.classList.toggle('active', Math.abs(currentTodHours - targetH) < 0.18);
   }
+  for (const btn of ui.todBar.querySelectorAll('[data-tod]')) {
+    const th = parseFloat(btn.dataset.tod);
+    btn.classList.toggle('active', Math.abs(currentTodHours - th) < 0.25);
+  }
+  for (const btn of ui.weatherBar.querySelectorAll('[data-weather]')) {
+    btn.classList.toggle('active', btn.dataset.weather === currentWeatherKey);
+  }
+  updateMetaBadge();
+}
+
+function applyMood(key) {
+  currentMoodKey = key;
+  if (MOOD_TO_HOURS[key] !== undefined) currentTodHours = MOOD_TO_HOURS[key];
+  applyEnvironment({ rebuildIBL: true });
+}
+
+function setWeatherPreset(key) {
+  const wp = WEATHER_PRESETS[key];
+  if (!wp) return;
+  currentWeatherKey = key;
+  currentWeatherInt = wp.defaultIntensity;
+  currentWetness = wp.defaultWet;
+  ui.rngWeatherInt.value = String(Math.round(currentWeatherInt * 100));
+  ui.valWeatherInt.textContent = `${Math.round(currentWeatherInt * 100)}%`;
+  ui.rngWetness.value = String(Math.round(currentWetness * 100));
+  ui.valWetness.textContent = `${Math.round(currentWetness * 100)}%`;
+  ui.chkWet.checked = currentWetness > 0.02;
+  applyEnvironment({ rebuildIBL: true });
 }
 
 /* ---------- Load & Build City ---------- */
@@ -295,6 +413,8 @@ function mountDistrict(data) {
   sky.mesh.visible = true;
   customGlbWetMeshes = [];
   customGlbGiMats = [];
+  customGlbEmisMats = [];
+  customGlbPointLights = [];
   customGlbOutlines = null;
   // Restore wide 270m shadow frustum for pure Web city
   Object.assign(sunLight.shadow.camera, { left: -135, right: 135, top: 135, bottom: -135, near: 10, far: 360 });
@@ -457,10 +577,59 @@ ui.cameraBar.addEventListener('click', (e) => {
 ui.moodBar.addEventListener('click', (e) => {
   const btn = e.target.closest('.mood-btn');
   if (btn) {
+    todAutoPlay = false;
+    ui.chkTodAuto.checked = false;
     applyMood(btn.dataset.mood);
-    if (city) ui.meta.textContent = `${city.stats.core} 栋建筑 · ${currentMood.label}`;
-    else if (customGlbRoot) ui.meta.textContent = `写实 3D 实景 · ${currentMood.label}`;
   }
+});
+
+// Real-time 24h TOD Slider + Quick Period Chips + Auto-Cycle
+ui.rngTod.addEventListener('input', () => {
+  todAutoPlay = false;
+  ui.chkTodAuto.checked = false;
+  currentTodHours = parseFloat(ui.rngTod.value);
+  applyEnvironment({ rebuildIBL: false });
+});
+ui.rngTod.addEventListener('change', () => {
+  currentTodHours = parseFloat(ui.rngTod.value);
+  applyEnvironment({ rebuildIBL: true });
+});
+ui.todBar.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-tod]');
+  if (!btn) return;
+  todAutoPlay = false;
+  ui.chkTodAuto.checked = false;
+  currentTodHours = parseFloat(btn.dataset.tod);
+  applyEnvironment({ rebuildIBL: true });
+});
+ui.chkTodAuto.addEventListener('change', () => {
+  todAutoPlay = ui.chkTodAuto.checked;
+  if (todAutoPlay) showToast('已开启 24h 日夜时间流逝');
+});
+
+// Real-time Weather Presets + Intensity & Wetness Sliders
+ui.weatherBar.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-weather]');
+  if (!btn) return;
+  setWeatherPreset(btn.dataset.weather);
+  const wp = WEATHER_PRESETS[btn.dataset.weather];
+  showToast(`已切换天气：${wp.label}`);
+});
+ui.rngWeatherInt.addEventListener('input', () => {
+  const v = parseInt(ui.rngWeatherInt.value, 10);
+  currentWeatherInt = v / 100;
+  ui.valWeatherInt.textContent = `${v}%`;
+  applyEnvironment({ rebuildIBL: false });
+});
+ui.rngWeatherInt.addEventListener('change', () => applyEnvironment({ rebuildIBL: true }));
+
+ui.rngWetness.addEventListener('input', () => {
+  const v = parseInt(ui.rngWetness.value, 10);
+  currentWetness = v / 100;
+  ui.valWetness.textContent = `${v}%`;
+  ui.chkWet.checked = currentWetness > 0.02;
+  libs.roadUniforms.uWetness.value = currentWetness;
+  libs.roadUniforms.uReflOn.value = currentWetness > 0.02 ? 1.0 : 0.0;
 });
 
 ui.btnAudio.addEventListener('click', () => {
@@ -491,7 +660,10 @@ ui.chkBloom.addEventListener('change', () => {
   renderer.toneMappingExposure = currentMood.exposure;
 });
 ui.chkWet.addEventListener('change', () => {
-  libs.roadUniforms.uWetness.value = ui.chkWet.checked ? 0.78 : 0.0;
+  currentWetness = ui.chkWet.checked ? Math.max(currentWetness, 0.78) : 0.0;
+  ui.rngWetness.value = String(Math.round(currentWetness * 100));
+  ui.valWetness.textContent = `${Math.round(currentWetness * 100)}%`;
+  libs.roadUniforms.uWetness.value = currentWetness;
   libs.roadUniforms.uReflOn.value = ui.chkWet.checked ? 1.0 : 0.0;
 });
 ui.chkAO.addEventListener('change', () => {
@@ -566,6 +738,8 @@ gltfLoader.setDRACOLoader(dracoLoader);
 let customGlbRoot = null;
 let customGlbWetMeshes = [];
 let customGlbGiMats = [];
+let customGlbEmisMats = [];
+let customGlbPointLights = [];
 let customGlbGiTex = null;
 let customGlbOutlines = null;
 const giTexLoader = new THREE.TextureLoader();
@@ -600,6 +774,8 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
     }
     customGlbWetMeshes = [];
     customGlbGiMats = [];
+    customGlbEmisMats = [];
+    customGlbPointLights = [];
     customGlbOutlines = null;
     if (city) {
       scene.remove(city.root);
@@ -710,21 +886,26 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
         const isProp = mn.startsWith('props') || mn.includes('pole');
         // Glass windows & backlit acrylic signs get strong real-cloud reflections; metal props get crisp rim glints; stucco stays subtle
         m.envMapIntensity = hasEmis ? 0.88 : (isProp ? 0.62 : 0.36);
+        if (hasEmis) {
+          customGlbEmisMats.push({ mat: m, base: m.emissiveIntensity || 2.6 });
+        }
         injectRealisticMicroDetail(m, hasEmis);
         microPatched.add(m);
       }
     });
 
     if (giTex) {
-      // With full Cycles GI baked into lightmap_gi.webp, add only subtle specular-accent point lights
-      // so wet puddles & metal edges catch live glints without double-lighting diffuse shadows!
+      // With full Cycles GI baked into lightmap_gi.webp, add subtle specular/night accent point lights
+      // modulated dynamically by TOD (dim at midday, warm atmospheric glow at dusk & midnight!)
       const specWarm = new THREE.PointLight(0xffb464, 1.35, 11.0, 2.0);
       specWarm.position.set(0.0, 2.85, 1.8);
       root.add(specWarm);
+      customGlbPointLights.push({ light: specWarm, base: 1.35 });
 
       const specCool = new THREE.PointLight(0xd4e8ff, 1.15, 6.0, 2.0);
       specCool.position.set(0.95, 1.35, 6.5);
       root.add(specCool);
+      customGlbPointLights.push({ light: specCool, base: 1.15 });
     } else {
       // Fallback real-time lights if user drags a custom GLB without a GI lightmap
       const keyLamp = new THREE.PointLight(0xffae56, 5.2, 13.0, 2.0);
@@ -734,14 +915,17 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
       keyLamp.shadow.bias = -0.0025;
       keyLamp.shadow.radius = 2.5;
       root.add(keyLamp);
+      customGlbPointLights.push({ light: keyLamp, base: 5.2 });
 
       const lanternGlow = new THREE.PointLight(0xff5e36, 4.2, 6.2, 2.0);
       lanternGlow.position.set(0.65, 2.35, -1.6);
       root.add(lanternGlow);
+      customGlbPointLights.push({ light: lanternGlow, base: 4.2 });
 
       const vendGlow = new THREE.PointLight(0xcce4ff, 3.8, 5.5, 2.0);
       vendGlow.position.set(0.95, 1.35, 6.5);
       root.add(vendGlow);
+      customGlbPointLights.push({ light: vendGlow, base: 3.8 });
     }
 
     // Tighten directional sun shadow frustum to +-18m -> 8x sharper shadows (1.7cm texels!) inside 1:1 alley!
@@ -771,12 +955,10 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
     }
 
     ui.title.textContent = label;
-    ui.meta.textContent = giTex
-      ? `2K PBR · M4 GI · HDRI 天空 · ${currentMood.label}`
-      : `写实 3D 实景 · ${meshCount} 网格 · ${currentMood.label}`;
+    updateMetaBadge();
     showToast(giTex
-      ? `已加载 ${label}（2K 贴图 + M4 GI 烘焙 + 实拍 HDRI 天空）`
-      : `已加载 ${label}（实时雨后倒影 + 实时阴影）`);
+      ? `已加载 ${label}（2K 贴图 + M4 GI + 实时 TOD/天气）`
+      : `已加载 ${label}（实时雨后倒影 + 实时 TOD/天气）`);
   } catch (err) {
     showToast(`GLB 加载失败：${err.message || '请先在 Mac mini M4 导出 assets/district.glb'}`, 4000);
   }
@@ -871,6 +1053,11 @@ function animate(now) {
 
   sky.uniforms.uTime.value = elapsed;
   libs.roadUniforms.uTime.value = elapsed;
+  if (todAutoPlay) {
+    currentTodHours = (currentTodHours + dt * 0.45) % 24;
+    applyEnvironment({ rebuildIBL: false });
+  }
+  weatherFX.update(dt, elapsed, camera.position, customGlbRoot ? 1.0 : 2.6);
   if (city) {
     city.update(dt, elapsed);
     const ti = city.getTrainInfo(camera.position);

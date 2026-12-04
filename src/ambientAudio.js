@@ -8,6 +8,8 @@ export function createAmbientAudio() {
   let ctx = null;
   let master = null;
   let trainGain = null;
+  let rainGain = null;
+  let targetRain = 0;
   let enabled = false;
   let clackTimer = 0;
 
@@ -69,6 +71,21 @@ export function createAmbientAudio() {
     trainGain.gain.value = 0.0;
     tSrc.connect(tFilt).connect(trainGain).connect(master);
     tSrc.start();
+
+    // 4. Procedural Tokyo rain patter bed (synced to real-time Weather!)
+    const rSrc = ctx.createBufferSource();
+    rSrc.buffer = buf;
+    rSrc.loop = true;
+    const rHp = ctx.createBiquadFilter();
+    rHp.type = 'highpass';
+    rHp.frequency.value = 1100;
+    const rLp = ctx.createBiquadFilter();
+    rLp.type = 'lowpass';
+    rLp.frequency.value = 6200;
+    rainGain = ctx.createGain();
+    rainGain.gain.value = targetRain * 0.34;
+    rSrc.connect(rHp).connect(rLp).connect(rainGain).connect(master);
+    rSrc.start();
   }
 
   function playRailClack(vol) {
@@ -114,5 +131,12 @@ export function createAmbientAudio() {
     }
   }
 
-  return { setEnabled, update, isEnabled: () => enabled };
+  function setRainLevel(level) {
+    targetRain = Math.max(0, Math.min(1, level));
+    if (ctx && rainGain) {
+      rainGain.gain.setTargetAtTime(targetRain * 0.34, ctx.currentTime, 0.25);
+    }
+  }
+
+  return { setEnabled, setRainLevel, update, isEnabled: () => enabled };
 }

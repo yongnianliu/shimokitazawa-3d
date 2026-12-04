@@ -63,12 +63,55 @@
   <!-- Collapsible settings & OSM data drawer -->
   <aside id="drawer" class="drawer hidden" aria-label="管线与数据设置">
     <div class="drawer-head">
-      <h2>PBR 电影管线与数据</h2>
+      <h2>时间、天气与渲染管线</h2>
       <button id="btn-close-drawer" class="icon-btn" aria-label="关闭">✕</button>
     </div>
 
     <section class="group">
-      <h3>画面质感（v4 标杆管线 · 可实时对比）</h3>
+      <h3>时间 TOD（24h 实时调节）</h3>
+      <div class="slider-card">
+        <div class="slider-head">
+          <span id="tod-period">逢魔</span>
+          <strong id="tod-clock" class="mono-val">17:50</strong>
+        </div>
+        <input type="range" id="rng-tod" class="range-input" min="0" max="24" step="0.05" value="17.83" />
+        <div class="preset-grid tod-chips" id="tod-bar">
+          <button class="preset-btn" data-tod="8.5">清晨</button>
+          <button class="preset-btn" data-tod="12.5">正午</button>
+          <button class="preset-btn" data-tod="17.25">黄昏</button>
+          <button class="preset-btn active" data-tod="17.83">逢魔</button>
+          <button class="preset-btn" data-tod="18.42">蓝调</button>
+          <button class="preset-btn" data-tod="22.0">深夜</button>
+        </div>
+        <label class="toggle compact-toggle"><input type="checkbox" id="chk-tod-auto" /><span>开启时间自动流逝（日夜循环）</span></label>
+      </div>
+    </section>
+
+    <section class="group">
+      <h3>天气与路面湿滑</h3>
+      <div class="preset-grid weather-grid" id="weather-bar">
+        <button class="preset-btn" data-weather="clear">☀️ 晴朗</button>
+        <button class="preset-btn active" data-weather="afterrain">🌦️ 雨后</button>
+        <button class="preset-btn" data-weather="rain">🌧️ 降雨</button>
+        <button class="preset-btn" data-weather="fog">🌫️ 薄雾</button>
+        <button class="preset-btn" data-weather="snow">❄️ 降雪</button>
+      </div>
+      <div class="slider-card" style="margin-top:8px;">
+        <div class="slider-head">
+          <span>天气强度（雨量 / 雾浓 / 雪量）</span>
+          <strong id="val-weather-int" class="mono-val">35%</strong>
+        </div>
+        <input type="range" id="rng-weather-int" class="range-input" min="0" max="100" step="1" value="35" />
+        <div class="slider-head" style="margin-top:8px;">
+          <span>路面湿滑 / 积水倒影</span>
+          <strong id="val-wetness" class="mono-val">78%</strong>
+        </div>
+        <input type="range" id="rng-wetness" class="range-input" min="0" max="100" step="1" value="78" />
+      </div>
+    </section>
+
+    <section class="group">
+      <h3>画面质感（实时开关对比）</h3>
       <div class="toggles">
         <label class="toggle"><input type="checkbox" id="chk-interior" checked /><span>视差 3D 假室内（Interior Mapping）</span></label>
         <label class="toggle"><input type="checkbox" id="chk-godrays" checked /><span>体积夕阳光束（God Rays）</span></label>
