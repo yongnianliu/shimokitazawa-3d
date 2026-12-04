@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 
 /* =========================================================
- *  AAA Photorealistic GLB Protagonist Loader (Male & Female)
- *  - Male:   Renderpeople Nathan (2K scan + real mocap walk!)
- *  - Female: CC3/CC4 Alina (realistic Asian woman + mocap idle + skeletal walk!)
+ *  AAA Photorealistic East Asian Protagonist Loader (Male & Female)
+ *  - Female: Realistic East Asian Woman (Mixamo rig, verified Idle + Walk clips, NO Draco)
+ *  - Male:   Realistic East Asian Man (Ch31 Mixamo rig, verified Idle + Walk clips, NO Draco)
  * ========================================================= */
 
 function mkMat(color, roughness = 0.65, metalness = 0.05, extra = {}) {
@@ -66,83 +66,58 @@ function buildHandProp(propType) {
 
 function prepAvatarScene(gltf, isFemale) {
   const model = gltf.scene;
-  const bones = {};
 
   model.traverse((o) => {
-    if (o.isBone) {
-      bones[o.name.toLowerCase()] = o;
-    }
     if (o.isMesh) {
       o.castShadow = true;
       o.receiveShadow = true;
-      o.frustumCulled = false; // Prevent skinned mesh frustum pop in close 3rd-person view!
+      o.frustumCulled = false; // Prevent skinned mesh frustum pop in close 3rd-person view
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       for (const m of mats) {
         if (!m) continue;
-        m.envMapIntensity = 0.55;
+        m.envMapIntensity = 0.52;
         const mn = (m.name || '').toLowerCase();
-        if (mn.includes('cornea')) {
-          m.transparent = true;
-          m.opacity = 0.18;
-          m.depthWrite = false;
-        } else if (mn.includes('hair') || mn.includes('bang') || mn.includes('lash')) {
+        if (mn.includes('hair') || mn.includes('lash')) {
           m.alphaTest = 0.35;
           m.transparent = false;
+          m.depthWrite = true;
           m.side = THREE.DoubleSide;
+          m.roughness = Math.max(m.roughness ?? 0.85, 0.82);
         } else {
-          // Ensure opaque cloth/skin (e.g. CC3 Camisole exported with BLEND) never disappears!
           m.transparent = false;
           m.opacity = 1.0;
           m.depthWrite = true;
-        }
-        if (mn.includes('skin') || mn.includes('body') || mn.includes('head') || mn.includes('arm') || mn.includes('leg')) {
-          m.roughness = Math.max(m.roughness || 0.65, 0.64);
+          m.roughness = Math.max(m.roughness ?? 0.72, 0.68);
         }
       }
     }
   });
 
-  // Avatars are ALREADY exported at exact 1:1 meter height (Female 1.68m, Male 1.78m) resting on y=0 in Blender!
-  // NEVER rescale a SkinnedMesh via Box3().setFromObject() (centimeter bone space breaks Box3 and shrinks avatar 100x!).
+  // Both Asian avatars are pre-normalized in Blender to real human height (Female 1.66m, Male 1.80m) grounded at y=0.
   model.position.set(0, 0, 0);
 
   const mixer = new THREE.AnimationMixer(model);
-  let action = null;
-  if (gltf.animations && gltf.animations.length > 0) {
-    action = mixer.clipAction(gltf.animations[0]);
-    action.play();
+  const anims = gltf.animations || [];
+  const idleClip = anims.find((c) => /idle/i.test(c.name)) || anims[0] || null;
+  const walkClip = anims.find((c) => /walk/i.test(c.name)) || null;
+
+  let idleAction = null;
+  let walkAction = null;
+
+  if (idleClip) {
+    idleAction = mixer.clipAction(idleClip);
+    idleAction.setLoop(THREE.LoopRepeat, Infinity);
+    idleAction.setEffectiveWeight(1.0);
+    idleAction.play();
+  }
+  if (walkClip) {
+    walkAction = mixer.clipAction(walkClip);
+    walkAction.setLoop(THREE.LoopRepeat, Infinity);
+    walkAction.setEffectiveWeight(0.0);
+    walkAction.play();
   }
 
-  // Locate key bones for procedural skeletal walk on CC3 female & hand prop attachment
-  const findBone = (substrs) => {
-    for (const s of substrs) {
-      for (const [k, b] of Object.entries(bones)) {
-        if (k.includes(s)) return b;
-      }
-    }
-    return null;
-  };
-
-  const rigMap = {
-    hip:    findBone(['cc_base_hip', '_hip_']),
-    spine:  findBone(['cc_base_spine01', '_spine_01']),
-    lThigh: findBone(['cc_base_l_thigh', '_upperleg_l']),
-    rThigh: findBone(['cc_base_r_thigh', '_upperleg_r']),
-    lCalf:  findBone(['cc_base_l_calf', '_lowerleg_l']),
-    rCalf:  findBone(['cc_base_r_calf', '_lowerleg_r']),
-    lArm:   findBone(['cc_base_l_upperarm', '_upperarm_l']),
-    rArm:   findBone(['cc_base_r_upperarm', '_upperarm_r']),
-    rHand:  findBone(['cc_base_r_hand', '_hand_r']),
-  };
-
-  // Capture rest local quaternions & hip XZ so procedural walk blends cleanly over mocap!
-  const restQuat = {};
-  for (const [k, b] of Object.entries(rigMap)) {
-    if (b) restQuat[k] = b.quaternion.clone();
-  }
-  const restHipPos = rigMap.hip ? rigMap.hip.position.clone() : null;
-
-  return { model, mixer, action, rigMap, restQuat, restHipPos, isFemale };
+  return { model, mixer, idleAction, walkAction, isFemale };
 }
 
 export function createProtagonist(initialGender = 'female', gltfLoader = null) {
@@ -161,11 +136,6 @@ export function createProtagonist(initialGender = 'female', gltfLoader = null) {
   let speedBlend = 0;
   root.rotation.y = facingYaw;
 
-  const _qTmp = new THREE.Quaternion();
-  const _axisX = new THREE.Vector3(1, 0, 0);
-  const _axisY = new THREE.Vector3(0, 1, 0);
-  const _axisZ = new THREE.Vector3(0, 0, 1);
-
   function syncVisibility() {
     if (avatars.male) avatars.male.model.visible = gender === 'male';
     if (avatars.female) avatars.female.model.visible = gender === 'female';
@@ -174,7 +144,7 @@ export function createProtagonist(initialGender = 'female', gltfLoader = null) {
   async function ensureGenderLoaded(which) {
     if (!gltfLoader || avatars[which] || loading[which]) return;
     loading[which] = true;
-    const url = which === 'female' ? './assets/hero_female.glb?v=11' : './assets/hero_male.glb?v=11';
+    const url = which === 'female' ? './assets/hero_female.glb?v=12' : './assets/hero_male.glb?v=12';
     try {
       const gltf = await gltfLoader.loadAsync(url);
       avatars[which] = prepAvatarScene(gltf, which === 'female');
@@ -187,7 +157,7 @@ export function createProtagonist(initialGender = 'female', gltfLoader = null) {
     }
   }
 
-  // Lazy-load ONLY the initial active gender on boot to save iOS Safari GPU VRAM!
+  // Lazy-load ONLY the active gender on boot to preserve iOS Safari GPU VRAM budget
   if (gltfLoader) ensureGenderLoaded(gender);
 
   function setGender(next) {
@@ -202,9 +172,8 @@ export function createProtagonist(initialGender = 'female', gltfLoader = null) {
     propType = type || null;
     if (!propType) return;
     const prop = buildHandProp(propType);
-    // Position handheld coffee/drink/onigiri neatly at protagonist's right hand height
     if (propType === 'coffee' || propType === 'drink' || propType === 'onigiri') {
-      prop.position.set(-0.24, gender === 'female' ? 0.96 : 1.02, 0.22);
+      prop.position.set(-0.24, gender === 'female' ? 0.94 : 1.02, 0.22);
     }
     propAnchor.add(prop);
   }
@@ -223,61 +192,22 @@ export function createProtagonist(initialGender = 'female', gltfLoader = null) {
     const av = avatars[gender];
     if (!av) return;
 
-    if (!av.isFemale) {
-      // Nathan (Renderpeople): has a native 100% real mocap walking loop!
-      if (av.action) {
-        if (speedBlend > 0.08) {
-          av.action.paused = false;
-          av.action.timeScale = 0.65 + speedBlend * 0.72;
-        } else {
-          // Gently settle to neutral standing frame when idle
-          av.action.paused = false;
-          av.action.timeScale = 0.04;
-        }
-      }
-      av.mixer.update(dt);
-    } else {
-      // Alina (CC3 realistic Asian woman): real mocap idle + smooth procedural skeletal walk stride!
-      if (av.action) {
-        av.action.timeScale = 0.85;
-        av.action.setEffectiveWeight(Math.max(0.05, 1.0 - Math.min(1.0, speedBlend * 1.1)));
-      }
-      av.mixer.update(dt);
-
-      // Lock CC_Base_Hip XZ drift from mocap so she stays centered on her feet
-      if (av.rigMap.hip && av.restHipPos) {
-        av.rigMap.hip.position.x = av.restHipPos.x;
-        av.rigMap.hip.position.z = av.restHipPos.z;
-      }
-
-      // Blend natural skeletal walking leg/arm stride when moving!
-      const w = Math.min(1.0, speedBlend);
-      if (w > 0.02) {
-        const s = Math.sin(walkCycle);
-        const c = Math.cos(walkCycle);
-        const addRot = (boneKey, axis, angle) => {
-          const b = av.rigMap[boneKey];
-          if (!b) return;
-          _qTmp.setFromAxisAngle(axis, angle);
-          b.quaternion.multiply(_qTmp);
-        };
-        addRot('lThigh', _axisX,  s * 0.44 * w);
-        addRot('rThigh', _axisX, -s * 0.44 * w);
-        addRot('lCalf',  _axisX,  Math.max(0, -c) * 0.48 * w);
-        addRot('rCalf',  _axisX,  Math.max(0,  c) * 0.48 * w);
-        addRot('lArm',   _axisX, -s * 0.28 * w);
-        addRot('rArm',   _axisX,  s * 0.28 * w);
-        addRot('spine',  _axisY,  s * 0.06 * w);
-        if (av.rigMap.hip && av.restHipPos) {
-          av.rigMap.hip.position.y = av.restHipPos.y + Math.abs(c) * 0.028 * w;
-        }
-      }
+    // Smoothly crossfade verified Mixamo Idle <-> Walk animations (ZERO procedural bone hacks!)
+    const walkW = THREE.MathUtils.clamp(speedBlend, 0, 1);
+    if (av.idleAction && av.walkAction) {
+      av.idleAction.setEffectiveWeight(1.0 - walkW);
+      av.idleAction.timeScale = 0.85;
+      av.walkAction.setEffectiveWeight(walkW);
+      av.walkAction.timeScale = 0.72 + speedBlend * 0.58;
+    } else if (av.idleAction) {
+      av.idleAction.timeScale = 0.85;
     }
+    av.mixer.update(dt);
 
     // Gentle sway on handheld umbrella/bag when walking
     if (propAnchor.children.length > 0) {
-      propAnchor.position.y = Math.abs(Math.cos(walkCycle)) * 0.022 * Math.min(1, speedBlend);
-      propAnchor.rotation.z = Math.sin(walkCycle) * 0.03 * Math.min(1, speedBlend);
+      propAnchor.position.y = Math.abs(Math.cos(walkCycle)) * 0.020 * walkW;
+      propAnchor.rotation.z = Math.sin(walkCycle) * 0.025 * walkW;
     }
   }
 

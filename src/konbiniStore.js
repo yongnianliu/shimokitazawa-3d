@@ -49,9 +49,9 @@ export function createKonbiniStore({ position, rotationY = 0, gltfLoader, onDoor
   async function loadAssets() {
     if (!gltfLoader) return;
     const [storeGltf, giTex, clerkGltf] = await Promise.all([
-      gltfLoader.loadAsync('./assets/konbini.glb?v=11').catch((e) => { console.warn('Konbini GLB err:', e); return null; }),
-      texLoader.loadAsync('./assets/konbini_gi.webp?v=11').catch(() => null),
-      gltfLoader.loadAsync('./assets/clerk.glb?v=11').catch((e) => { console.warn('Clerk GLB err:', e); return null; }),
+      gltfLoader.loadAsync('./assets/konbini.glb?v=12').catch((e) => { console.warn('Konbini GLB err:', e); return null; }),
+      texLoader.loadAsync('./assets/konbini_gi.webp?v=12').catch(() => null),
+      gltfLoader.loadAsync('./assets/clerk.glb?v=12').catch((e) => { console.warn('Clerk GLB err:', e); return null; }),
     ]);
 
     if (giTex) {
@@ -240,6 +240,8 @@ export function createKonbiniStore({ position, rotationY = 0, gltfLoader, onDoor
       if (bowTimer > 0) bowTimer = Math.max(0, bowTimer - dt);
       const bowAmt = bowTimer > 0 ? Math.sin((bowTimer / 1.1) * Math.PI) * 0.16 : 0;
       clerkRoot.rotation.z = -bowAmt;
+      clerkRoot.rotation.y = Math.PI * 0.5 + Math.sin(elapsed * 0.65) * 0.05;
+      clerkRoot.scale.y = 1.0 + Math.sin(elapsed * 2.0) * 0.004;
     }
     return status;
   }
