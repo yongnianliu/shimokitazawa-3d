@@ -554,8 +554,8 @@ export function injectWetReflectionOnArtistRoad(mat, roadUniforms) {
            float aPuddle = smoothstep(0.37, 0.27, pN) * uWetness;
            float aDamp = smoothstep(0.56, 0.35, pN) * uWetness;
 
-           // Dark rich wet Tokyo asphalt (eliminates chalky bright gray while preserving texture & contact AO)
-           diffuseColor.rgb *= mix(0.62, 0.32, aPuddle * 0.75 + aDamp * 0.38);`
+           // Realistic damp Tokyo asphalt (preserves yellow lines, texture & Cycles GI light pools!)
+           diffuseColor.rgb *= mix(0.78, 0.42, aPuddle * 0.72 + aDamp * 0.35);`
         )
         .replace(
           '#include <roughnessmap_fragment>',

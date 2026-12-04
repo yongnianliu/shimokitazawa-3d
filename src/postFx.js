@@ -169,15 +169,15 @@ export function createHDRPipeline(renderer) {
         col = agxToneMapSRGB(col * uExposure);
 
         if (uRealisticMode > 0.5) {
-          // Realistic Tokyo street photography grade: crisp deep blacks (NO milky pink veil!),
-          // subtle cool-slate shadow depth & natural saturation!
-          col = max(col - vec3(0.018), vec3(0.0)) / 0.982;
-          col = pow(col, vec3(1.24));
+          // Realistic Tokyo street photography grade for Cycles GI-baked scene:
+          // preserve full shadow/midtone GI detail without crushing darks or adding pink veil!
+          col = max(col - vec3(0.008), vec3(0.0)) / 0.992;
+          col = pow(col, vec3(1.06));
           float rLum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-          vec3 coolShad = vec3(0.92, 0.96, 1.05);
-          vec3 natHigh  = vec3(1.03, 1.00, 0.97);
+          vec3 coolShad = vec3(0.95, 0.98, 1.04);
+          vec3 natHigh  = vec3(1.02, 1.00, 0.98);
           col *= mix(coolShad, natHigh, smoothstep(0.08, 0.65, rLum));
-          col = mix(vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), col, 1.08);
+          col = mix(vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), col, 1.06);
         } else {
           // Makoto Shinkai anime color grading (for pure Web v1.0 benchmark)
           float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));

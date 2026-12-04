@@ -192,17 +192,25 @@ function applyMood(key) {
   const m = currentMood;
 
   const isGlb = Boolean(customGlbRoot);
+  const hasGI = isGlb && customGlbGiMats.length > 0;
   sunLight.position.copy(m.sunDir).multiplyScalar(isGlb ? 48 : 170);
   sunLight.color.setHex(m.sunColor);
-  sunLight.intensity = isGlb ? m.sunIntensity * 0.78 : m.sunIntensity;
+  sunLight.intensity = isGlb ? (hasGI ? m.sunIntensity * 0.22 : m.sunIntensity * 0.78) : m.sunIntensity;
 
-  // Deep realistic alley shadows: cut bright pastel sky ambient drastically in GLB mode!
+  // When Cycles GI lightMap is active, keep flat ambient near-zero so baked path-traced shadows & bounce stay crisp!
   hemiLight.color.setHex(isGlb ? 0x5c7399 : m.hemiSky);
   hemiLight.groundColor.setHex(isGlb ? 0x10131c : m.hemiGround);
-  hemiLight.intensity = isGlb ? 0.22 : m.hemiIntensity;
+  hemiLight.intensity = isGlb ? (hasGI ? 0.04 : 0.22) : m.hemiIntensity;
 
   fillLight.color.setHex(m.fillColor);
-  fillLight.intensity = isGlb ? 0.12 : m.fillIntensity;
+  fillLight.intensity = isGlb ? (hasGI ? 0.0 : 0.12) : m.fillIntensity;
+
+  if (hasGI) {
+    // lightmap_gi.webp encodes linear HDR irradiance [0..2.5] in sRGB; 2.5*PI = exact 1:1 Cycles brightness
+    const giScale = key === 'sunset' ? 2.85 : (key === 'bluehour' ? 1.95 : 2.65);
+    const giInt = giScale * Math.PI;
+    for (const gm of customGlbGiMats) gm.lightMapIntensity = giInt;
+  }
 
   // Eliminate pink haze inside the 16m alleyway (keep clean subtle dark atmospheric depth!)
   scene.fog.color.setHex(isGlb ? 0x181c2b : m.fogColor);
@@ -257,6 +265,7 @@ function mountDistrict(data) {
     customGlbRoot = null;
   }
   customGlbWetMeshes = [];
+  customGlbGiMats = [];
   customGlbOutlines = null;
   // Restore wide 270m shadow frustum for pure Web city
   Object.assign(sunLight.shadow.camera, { left: -135, right: 135, top: 135, bottom: -135, near: 10, far: 360 });
@@ -527,7 +536,10 @@ gltfLoader.setDRACOLoader(dracoLoader);
 
 let customGlbRoot = null;
 let customGlbWetMeshes = [];
+let customGlbGiMats = [];
+let customGlbGiTex = null;
 let customGlbOutlines = null;
+const giTexLoader = new THREE.TextureLoader();
 
 function ensureRoadEdgeAttr(geo, val) {
   if (!geo.attributes.aRoadEdge) {
@@ -539,20 +551,40 @@ function ensureRoadEdgeAttr(geo, val) {
 async function loadGLBScene(url, label = 'Blender GLB 模型') {
   showToast(`正在加载 ${label}…`, 0);
   try {
-    const gltf = await gltfLoader.loadAsync(url);
+    // Load Cycles M4 Metal baked RGB GI lightmap in parallel when loading district.glb
+    const giUrl = /district\.glb/i.test(url) ? './assets/lightmap_gi.webp?v=7' : null;
+    const [gltf, giTex] = await Promise.all([
+      gltfLoader.loadAsync(url),
+      giUrl ? giTexLoader.loadAsync(giUrl).catch(() => null) : Promise.resolve(null),
+    ]);
     if (customGlbRoot) {
       scene.remove(customGlbRoot);
       customGlbRoot.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
     }
+    if (customGlbGiTex) {
+      customGlbGiTex.dispose();
+      customGlbGiTex = null;
+    }
     customGlbWetMeshes = [];
+    customGlbGiMats = [];
     customGlbOutlines = null;
     if (city) {
       scene.remove(city.root);
       city = null;
     }
 
+    if (giTex) {
+      giTex.colorSpace = THREE.SRGBColorSpace;
+      giTex.flipY = false;
+      giTex.channel = 1;
+      giTex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+      giTex.needsUpdate = true;
+      customGlbGiTex = giTex;
+    }
+
     const root = gltf.scene;
     const wetPatched = new Set();
+    const giPatched = new Set();
     let meshCount = 0;
 
     root.traverse((o) => {
@@ -572,22 +604,40 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
         return;
       }
 
-      // Inject real-time planar wet puddle reflections + raindrop ripples DIRECTLY onto the artist road
-      // while preserving its 1K artist asphalt/curb textures AND our M4 Metal baked contact AO!
-      const isArtistRoad =
-        n.includes('ground') ||
-        parentN.includes('ground') ||
-        n === 'object_290' ||
-        matName.includes('ground') ||
-        matName.includes('road');
+      // Leave outer dark ground apron matte & excluded from hero road puddles / GI
+      if (n.includes('apron') || matName.includes('apron')) {
+        o.castShadow = false;
+        return;
+      }
 
       const mats = Array.isArray(o.material) ? o.material : [o.material];
+      const hasUv1 = Boolean(o.geometry?.attributes?.uv1);
+
+      // Attach M4 Metal Cycles path-traced RGB GI lightmap to every hero alley mesh (UV2 = TEXCOORD_1)
+      if (giTex && hasUv1) {
+        for (const m of mats) {
+          if (!m || giPatched.has(m)) continue;
+          m.aoMap = null;
+          m.lightMap = giTex;
+          m.lightMapIntensity = 2.65 * Math.PI;
+          m.needsUpdate = true;
+          customGlbGiMats.push(m);
+          giPatched.add(m);
+        }
+      }
+
+      // Inject real-time planar wet puddle reflections + raindrop ripples DIRECTLY onto the artist road
+      // while preserving its 1K artist asphalt/curb textures AND our M4 Metal baked Cycles GI!
+      const isArtistRoad =
+        n === 'object_290' ||
+        (matName === 'ground') ||
+        (parentN.includes('ground') && !n.includes('apron'));
+
       if (isArtistRoad) {
         o.castShadow = false;
         customGlbWetMeshes.push(o);
         for (const m of mats) {
           if (!m || wetPatched.has(m)) continue;
-          if (m.aoMap) m.aoMapIntensity = 1.45;
           injectWetReflectionOnArtistRoad(m, libs.roadUniforms);
           wetPatched.add(m);
         }
@@ -596,28 +646,39 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
 
       for (const m of mats) {
         if (!m) continue;
-        // Narrow alley walls are occluded from 90% of the open sky -> low IBL prevents milky pink shadow wash!
-        m.envMapIntensity = 0.16;
+        // Subtle sky IBL for metallic AC brackets/glass/pipes while Cycles GI drives diffuse light!
+        m.envMapIntensity = giTex ? 0.24 : 0.16;
       }
     });
 
-    // High-contrast, localized cinema alley lighting:
-    // 1 key shadow-casting overhead streetlamp + 2 tight localized neon/lantern pools (NO washed-out flood!)
-    const keyLamp = new THREE.PointLight(0xffae56, 5.2, 13.0, 2.0);
-    keyLamp.position.set(0.0, 2.85, 1.8);
-    keyLamp.castShadow = true;
-    keyLamp.shadow.mapSize.set(1024, 1024);
-    keyLamp.shadow.bias = -0.0025;
-    keyLamp.shadow.radius = 2.5;
-    root.add(keyLamp);
+    if (giTex) {
+      // With full Cycles GI baked into lightmap_gi.webp, add only subtle specular-accent point lights
+      // so wet puddles & metal edges catch live glints without double-lighting diffuse shadows!
+      const specWarm = new THREE.PointLight(0xffb464, 1.35, 11.0, 2.0);
+      specWarm.position.set(0.0, 2.85, 1.8);
+      root.add(specWarm);
 
-    const lanternGlow = new THREE.PointLight(0xff5e36, 4.2, 6.2, 2.0);
-    lanternGlow.position.set(0.65, 2.35, -1.6);
-    root.add(lanternGlow);
+      const specCool = new THREE.PointLight(0xd4e8ff, 1.15, 6.0, 2.0);
+      specCool.position.set(0.95, 1.35, 6.5);
+      root.add(specCool);
+    } else {
+      // Fallback real-time lights if user drags a custom GLB without a GI lightmap
+      const keyLamp = new THREE.PointLight(0xffae56, 5.2, 13.0, 2.0);
+      keyLamp.position.set(0.0, 2.85, 1.8);
+      keyLamp.castShadow = true;
+      keyLamp.shadow.mapSize.set(1024, 1024);
+      keyLamp.shadow.bias = -0.0025;
+      keyLamp.shadow.radius = 2.5;
+      root.add(keyLamp);
 
-    const vendGlow = new THREE.PointLight(0xcce4ff, 3.8, 5.5, 2.0);
-    vendGlow.position.set(0.95, 1.35, 6.5);
-    root.add(vendGlow);
+      const lanternGlow = new THREE.PointLight(0xff5e36, 4.2, 6.2, 2.0);
+      lanternGlow.position.set(0.65, 2.35, -1.6);
+      root.add(lanternGlow);
+
+      const vendGlow = new THREE.PointLight(0xcce4ff, 3.8, 5.5, 2.0);
+      vendGlow.position.set(0.95, 1.35, 6.5);
+      root.add(vendGlow);
+    }
 
     // Tighten directional sun shadow frustum to +-18m -> 8x sharper shadows (1.7cm texels!) inside 1:1 alley!
     Object.assign(sunLight.shadow.camera, { left: -18, right: 18, top: 18, bottom: -18, near: 2, far: 110 });
@@ -646,8 +707,12 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
     }
 
     ui.title.textContent = label;
-    ui.meta.textContent = `写实 3D 实景 · ${meshCount} 网格 · ${currentMood.label}`;
-    showToast(`已加载 ${label}（实时雨后倒影 + 实时阴影 + M4 接触阴影）`);
+    ui.meta.textContent = giTex
+      ? `Cycles M4 GI 烘焙 · ${meshCount} 网格 · ${currentMood.label}`
+      : `写实 3D 实景 · ${meshCount} 网格 · ${currentMood.label}`;
+    showToast(giTex
+      ? `已加载 ${label}（M4 Cycles 2K GI 烘焙 + 实时雨后倒影）`
+      : `已加载 ${label}（实时雨后倒影 + 实时阴影）`);
   } catch (err) {
     showToast(`GLB 加载失败：${err.message || '请先在 Mac mini M4 导出 assets/district.glb'}`, 4000);
   }
@@ -804,7 +869,7 @@ function animate(now) {
     bloomEnabled: ui.chkBloom.checked,
     bloomStrength: isGlbView ? currentMood.bloomStrength * 0.65 : currentMood.bloomStrength,
     godRayStrength: (ui.chkGodRays.checked && !isGlbView) ? currentMood.godRayStrength : 0.0,
-    exposure: isGlbView ? currentMood.exposure * 0.92 : currentMood.exposure,
+    exposure: isGlbView ? currentMood.exposure * 1.02 : currentMood.exposure,
     sunColor: currentMood.sunColor,
     realisticMode: isGlbView,
   });
