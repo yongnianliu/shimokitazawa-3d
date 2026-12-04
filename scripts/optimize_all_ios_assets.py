@@ -180,9 +180,9 @@ def optimize_konbini():
         if im.name == "_UV2_Keep_Dummy" or im.size[0] == 0:
             continue
         nl = im.name.lower()
-        if any(k in nl for k in ("fascia", "menu", "marble_tiles_diff", "concrete_tile_facade_diff")):
+        if any(k in nl for k in ("fascia", "menu", "marble_tiles_diff", "concrete_tile_facade_diff", "supermarket_drinks_shelf_basecolor", "supermarket_chips_shelf_basecolor")):
             target = 1024
-        elif any(k in nl for k in ("marble_tiles", "concrete_tile", "tripo", "cola", "fridge", "register")):
+        elif any(k in nl for k in ("marble_tiles", "concrete_tile", "supermarket_", "cola", "fridge", "register")):
             target = 512
         else:
             # Tiny peanut butter, jam, chocolate spread, tin can labels (5cm wide in 3D!)

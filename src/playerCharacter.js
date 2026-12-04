@@ -144,7 +144,7 @@ export function createProtagonist(initialGender = 'female', gltfLoader = null) {
   async function ensureGenderLoaded(which) {
     if (!gltfLoader || avatars[which] || loading[which]) return;
     loading[which] = true;
-    const url = which === 'female' ? './assets/hero_female.glb?v=12' : './assets/hero_male.glb?v=12';
+    const url = which === 'female' ? './assets/hero_female.glb?v=13' : './assets/hero_male.glb?v=13';
     try {
       const gltf = await gltfLoader.loadAsync(url);
       avatars[which] = prepAvatarScene(gltf, which === 'female');
@@ -198,7 +198,7 @@ export function createProtagonist(initialGender = 'female', gltfLoader = null) {
       av.idleAction.setEffectiveWeight(1.0 - walkW);
       av.idleAction.timeScale = 0.85;
       av.walkAction.setEffectiveWeight(walkW);
-      av.walkAction.timeScale = 0.72 + speedBlend * 0.58;
+      av.walkAction.timeScale = 0.82 + speedBlend * 0.38;
     } else if (av.idleAction) {
       av.idleAction.timeScale = 0.85;
     }

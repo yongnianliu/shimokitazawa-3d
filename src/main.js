@@ -19,8 +19,8 @@ import { buildCityScene } from './cityBuilder.js';
 import { fetchLiveOSM } from './osmLoader.js';
 import { createHDRPipeline, createPlanarReflector } from './postFx.js';
 import { WEATHER_PRESETS, createWeatherFX, sampleTOD } from './todWeather.js';
-import { createProtagonist } from './playerCharacter.js?v=12';
-import { KONBINI_ITEMS, createKonbiniStore } from './konbiniStore.js?v=12';
+import { createProtagonist } from './playerCharacter.js?v=13';
+import { KONBINI_ITEMS, createKonbiniStore } from './konbiniStore.js?v=13';
 
 /* =========================================================
  *  下北沢・雨后黄昏 3D (v4.1 Web 标杆 + Mac mini M4 GLB 预览桥接)

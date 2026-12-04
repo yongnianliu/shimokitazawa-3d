@@ -49,9 +49,9 @@ export function createKonbiniStore({ position, rotationY = 0, gltfLoader, onDoor
   async function loadAssets() {
     if (!gltfLoader) return;
     const [storeGltf, giTex, clerkGltf] = await Promise.all([
-      gltfLoader.loadAsync('./assets/konbini.glb?v=12').catch((e) => { console.warn('Konbini GLB err:', e); return null; }),
-      texLoader.loadAsync('./assets/konbini_gi.webp?v=12').catch(() => null),
-      gltfLoader.loadAsync('./assets/clerk.glb?v=12').catch((e) => { console.warn('Clerk GLB err:', e); return null; }),
+      gltfLoader.loadAsync('./assets/konbini.glb?v=13').catch((e) => { console.warn('Konbini GLB err:', e); return null; }),
+      texLoader.loadAsync('./assets/konbini_gi.webp?v=13').catch(() => null),
+      gltfLoader.loadAsync('./assets/clerk.glb?v=13').catch((e) => { console.warn('Clerk GLB err:', e); return null; }),
     ]);
 
     if (giTex) {
