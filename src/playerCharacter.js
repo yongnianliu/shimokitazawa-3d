@@ -64,7 +64,7 @@ function buildHandProp(propType) {
   return g;
 }
 
-function prepAvatarScene(gltf, targetHeight, isFemale) {
+function prepAvatarScene(gltf, isFemale) {
   const model = gltf.scene;
   const bones = {};
 
@@ -81,28 +81,30 @@ function prepAvatarScene(gltf, targetHeight, isFemale) {
         if (!m) continue;
         m.envMapIntensity = 0.55;
         const mn = (m.name || '').toLowerCase();
-        if (mn.includes('hair') || mn.includes('bang') || mn.includes('lash')) {
+        if (mn.includes('cornea')) {
+          m.transparent = true;
+          m.opacity = 0.18;
+          m.depthWrite = false;
+        } else if (mn.includes('hair') || mn.includes('bang') || mn.includes('lash')) {
           m.alphaTest = 0.35;
           m.transparent = false;
           m.side = THREE.DoubleSide;
+        } else {
+          // Ensure opaque cloth/skin (e.g. CC3 Camisole exported with BLEND) never disappears!
+          m.transparent = false;
+          m.opacity = 1.0;
+          m.depthWrite = true;
         }
         if (mn.includes('skin') || mn.includes('body') || mn.includes('head') || mn.includes('arm') || mn.includes('leg')) {
-          m.roughness = Math.max(m.roughness || 0.65, 0.62);
+          m.roughness = Math.max(m.roughness || 0.65, 0.64);
         }
       }
     }
   });
 
-  // Normalize scale cleanly to exact human height and rest feet on y = 0
-  model.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(model);
-  const h = Math.max(0.1, box.max.y - box.min.y);
-  const scale = targetHeight / h;
-  model.scale.multiplyScalar(scale);
-  model.updateMatrixWorld(true);
-  const box2 = new THREE.Box3().setFromObject(model);
-  const center = box2.getCenter(new THREE.Vector3());
-  model.position.set(-center.x, -box2.min.y, -center.z);
+  // Avatars are ALREADY exported at exact 1:1 meter height (Female 1.68m, Male 1.78m) resting on y=0 in Blender!
+  // NEVER rescale a SkinnedMesh via Box3().setFromObject() (centimeter bone space breaks Box3 and shrinks avatar 100x!).
+  model.position.set(0, 0, 0);
 
   const mixer = new THREE.AnimationMixer(model);
   let action = null;
@@ -151,6 +153,7 @@ export function createProtagonist(initialGender = 'female', gltfLoader = null) {
   root.add(propAnchor);
 
   const avatars = { male: null, female: null };
+  const loading = { male: false, female: false };
   let gender = initialGender === 'male' ? 'male' : 'female';
   let propType = null;
   let facingYaw = Math.PI;
@@ -168,28 +171,29 @@ export function createProtagonist(initialGender = 'female', gltfLoader = null) {
     if (avatars.female) avatars.female.model.visible = gender === 'female';
   }
 
-  async function loadAvatars(loader) {
-    if (!loader) return;
-    const [fGltf, mGltf] = await Promise.all([
-      loader.loadAsync('./assets/hero_female.glb?v=10').catch((e) => { console.warn('Female GLB err:', e); return null; }),
-      loader.loadAsync('./assets/hero_male.glb?v=10').catch((e) => { console.warn('Male GLB err:', e); return null; }),
-    ]);
-    if (fGltf) {
-      avatars.female = prepAvatarScene(fGltf, 1.66, true);
-      root.add(avatars.female.model);
+  async function ensureGenderLoaded(which) {
+    if (!gltfLoader || avatars[which] || loading[which]) return;
+    loading[which] = true;
+    const url = which === 'female' ? './assets/hero_female.glb?v=11' : './assets/hero_male.glb?v=11';
+    try {
+      const gltf = await gltfLoader.loadAsync(url);
+      avatars[which] = prepAvatarScene(gltf, which === 'female');
+      root.add(avatars[which].model);
+      syncVisibility();
+    } catch (e) {
+      console.warn(`Avatar ${which} GLB err:`, e);
+    } finally {
+      loading[which] = false;
     }
-    if (mGltf) {
-      avatars.male = prepAvatarScene(mGltf, 1.77, false);
-      root.add(avatars.male.model);
-    }
-    syncVisibility();
   }
 
-  if (gltfLoader) loadAvatars(gltfLoader);
+  // Lazy-load ONLY the initial active gender on boot to save iOS Safari GPU VRAM!
+  if (gltfLoader) ensureGenderLoaded(gender);
 
   function setGender(next) {
     gender = next === 'male' ? 'male' : 'female';
     syncVisibility();
+    ensureGenderLoaded(gender);
     if (propType) equipItem(propType);
   }
 
@@ -279,7 +283,7 @@ export function createProtagonist(initialGender = 'female', gltfLoader = null) {
 
   return {
     root,
-    loadAvatars,
+    ensureGenderLoaded,
     setGender,
     getGender: () => gender,
     equipItem,

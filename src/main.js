@@ -80,8 +80,10 @@ const ui = {
 };
 
 /* ---------- Renderer ---------- */
-const renderer = new THREE.WebGLRenderer({ canvas: ui.canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+const isMobileDevice = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+const MAX_DPR = isMobileDevice ? 1.5 : 2.0;
+const renderer = new THREE.WebGLRenderer({ canvas: ui.canvas, antialias: !isMobileDevice, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_DPR));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.NoToneMapping; // Handled by AgX pass in postFx.js
@@ -1301,7 +1303,7 @@ function resolveWalkCollision(x, z, radius = 0.9) {
 /* ---------- Resize ---------- */
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
-  const dpr = Math.min(window.devicePixelRatio, 2);
+  const dpr = Math.min(window.devicePixelRatio, MAX_DPR);
   renderer.setPixelRatio(dpr);
   renderer.setSize(w, h, false);
   hdrPipeline.setSize(w, h, dpr);
@@ -1430,9 +1432,9 @@ function animate(now) {
     controls.update();
   }
 
-  // Real-Time Planar Reflection Pass (works for BOTH pure-Web city AND Blender PLATEAU GLB!)
+  // Real-Time Planar Reflection Pass (skip inside Konbini to save iOS GPU memory & boost FPS!)
   const wetHideTargets = city ? [city.roadsGroup] : customGlbWetMeshes;
-  if (wetHideTargets.length > 0 && ui.chkWet.checked && camera.position.y < 65) {
+  if (wetHideTargets.length > 0 && ui.chkWet.checked && !insideKonbiniFlag && camera.position.y < 65) {
     const ok = planarReflector.render(renderer, scene, camera, wetHideTargets, 0.42);
     libs.roadUniforms.uReflOn.value = ok ? 1.0 : 0.0;
   } else {

@@ -35,13 +35,13 @@ export function createKonbiniStore({ position, rotationY = 0, gltfLoader, onDoor
   let clerkRoot = null;
   let bowTimer = 0;
 
-  // Interior specular accent lights (subtle, complements baked Cycles GI & illuminates protagonist/clerk!)
-  const intLightA = new THREE.PointLight(0xfff5e6, 4.2, 8.5, 1.8);
-  intLightA.position.set(0.0, 2.85, 0.25);
+  // Interior fluorescent lights (cleanly light 3D stocked shelves, fridges, protagonist & clerk!)
+  const intLightA = new THREE.PointLight(0xfff6e8, 5.8, 9.5, 1.6);
+  intLightA.position.set(0.35, 2.85, 0.25);
   root.add(intLightA);
 
-  const intLightB = new THREE.PointLight(0xf0f7ff, 3.2, 7.2, 1.8);
-  intLightB.position.set(-0.9, 2.65, -0.45);
+  const intLightB = new THREE.PointLight(0xf2f8ff, 4.6, 8.2, 1.6);
+  intLightB.position.set(-1.1, 2.75, -0.45);
   root.add(intLightB);
 
   const texLoader = new THREE.TextureLoader();
@@ -49,9 +49,9 @@ export function createKonbiniStore({ position, rotationY = 0, gltfLoader, onDoor
   async function loadAssets() {
     if (!gltfLoader) return;
     const [storeGltf, giTex, clerkGltf] = await Promise.all([
-      gltfLoader.loadAsync('./assets/konbini.glb?v=10').catch((e) => { console.warn('Konbini GLB err:', e); return null; }),
-      texLoader.loadAsync('./assets/konbini_gi.webp?v=10').catch(() => null),
-      gltfLoader.loadAsync('./assets/clerk.glb?v=10').catch((e) => { console.warn('Clerk GLB err:', e); return null; }),
+      gltfLoader.loadAsync('./assets/konbini.glb?v=11').catch((e) => { console.warn('Konbini GLB err:', e); return null; }),
+      texLoader.loadAsync('./assets/konbini_gi.webp?v=11').catch(() => null),
+      gltfLoader.loadAsync('./assets/clerk.glb?v=11').catch((e) => { console.warn('Clerk GLB err:', e); return null; }),
     ]);
 
     if (giTex) {
@@ -122,17 +122,9 @@ export function createKonbiniStore({ position, rotationY = 0, gltfLoader, onDoor
           }
         }
       });
-      // Normalize height to 1.67m & rest cleanly on tiled floor behind checkout counter!
-      clerk.updateMatrixWorld(true);
-      const b = new THREE.Box3().setFromObject(clerk);
-      const s = 1.67 / Math.max(0.1, b.max.y - b.min.y);
-      clerk.scale.multiplyScalar(s);
-      clerk.updateMatrixWorld(true);
-      const b2 = new THREE.Box3().setFromObject(clerk);
-      const c2 = b2.getCenter(new THREE.Vector3());
-
+      // Clerk Sophia is already normalized to 1.68m at y=0 in Blender! Avoid SkinnedMesh Box3 scaling bugs.
       clerkRoot = new THREE.Group();
-      clerk.position.set(-c2.x, -b2.min.y, -c2.z);
+      clerk.position.set(0, 0, 0);
       clerkRoot.add(clerk);
       // Standing behind checkout counter (Blender x=-2.18, y=+0.35 -> Three.js x=-2.18, z=-0.35) facing +X (customers!)
       clerkRoot.position.set(-2.22, 0.06, -0.35);
