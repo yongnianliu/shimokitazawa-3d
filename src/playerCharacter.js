@@ -166,6 +166,25 @@ function collectOutfitTargets(model, isFemale) {
 function paintTargets(targets, hex, keepMap) {
   for (const it of targets) {
     const m = it.m;
+    const su = m.userData?.stockingUniforms;
+    if (su) {
+      if (hex === null) {
+        su.uNylonTint.value.setHex(0x0b090d);
+        su.uSheer.value = 0.38;
+      } else if (hex === 0xcf9f86) {
+        // 肤色丝袜：高透肉自然光感
+        su.uNylonTint.value.setHex(0xd4a48a);
+        su.uSheer.value = 0.86;
+      } else if (hex === 0xe9e6e1) {
+        // 白丝：半透纯白丝光
+        su.uNylonTint.value.setHex(0xeeeae4);
+        su.uSheer.value = 0.28;
+      } else {
+        su.uNylonTint.value.setHex(hex);
+        su.uSheer.value = 0.50;
+      }
+      continue;
+    }
     if (hex === null) {
       m.color.copy(it.color);
       if (m.map !== it.map) { m.map = it.map; m.needsUpdate = true; }
@@ -189,17 +208,44 @@ function prepAvatarScene(gltf, isFemale) {
         if (!m) return m;
         const mn = (m.name || '').toLowerCase();
         if (mn.includes('stockings')) {
-          // Real-time WebGL sheer black nylon stocking sheen (Fresnel silk highlight!)
+          // Physical Fresnel 20D sheer nylon stocking shader:
+          // Straight-on (NdotV -> 1): translucent warm skin glow through fine nylon mesh
+          // Grazing silhouette (NdotV -> 0): denser fiber path -> deep velvety black + silk sheen!
           const phys = new THREE.MeshPhysicalMaterial({
-            map: m.map || null,
-            color: m.color ? m.color.clone() : new THREE.Color(0xffffff),
-            roughness: 0.34,
-            metalness: 0.04,
-            sheen: 0.68,
-            sheenRoughness: 0.34,
-            sheenColor: new THREE.Color(0x5a4136),
-            envMapIntensity: 0.72,
+            map: null,
+            color: new THREE.Color(0x141216),
+            roughness: 0.36,
+            metalness: 0.02,
+            sheen: 0.85,
+            sheenRoughness: 0.28,
+            sheenColor: new THREE.Color(0x8a6b5c),
+            envMapIntensity: 0.55,
           });
+          phys.userData.stockingUniforms = {
+            uNylonTint: { value: new THREE.Color(0x0b090d) },
+            uSkinCol:   { value: new THREE.Color(0xe5bca6) },
+            uSheer:     { value: 0.38 },
+          };
+          phys.onBeforeCompile = (shader) => {
+            Object.assign(shader.uniforms, phys.userData.stockingUniforms);
+            shader.fragmentShader =
+              `uniform vec3 uNylonTint;\nuniform vec3 uSkinCol;\nuniform float uSheer;\n` +
+              shader.fragmentShader.replace(
+                '#include <color_fragment>',
+                `#include <color_fragment>
+                {
+                  vec3 nV = normalize(vNormal);
+                  vec3 vV = normalize(vViewPosition);
+                  float ndv = clamp(abs(dot(nV, vV)), 0.0, 1.0);
+                  // Optical transmission through stretched 20D nylon weave (thinnest at center, densest at edge)
+                  float trans = pow(ndv, 1.55) * uSheer;
+                  vec3 sheerCol = mix(uNylonTint * 0.55, uSkinCol, trans);
+                  // Subtle silk-nylon highlight band along shin/thigh center
+                  float silkBand = pow(ndv, 4.2) * 0.09 + pow(1.0 - ndv, 3.0) * 0.04;
+                  diffuseColor.rgb = sheerCol + vec3(silkBand * 0.95, silkBand * 0.86, silkBand * 0.82);
+                }`
+              );
+          };
           phys.name = m.name;
           return phys;
         }
@@ -279,7 +325,7 @@ export function createProtagonist(initialGender = 'female', gltfLoader = null) {
   async function ensureGenderLoaded(which) {
     if (!gltfLoader || avatars[which] || loading[which]) return;
     loading[which] = true;
-    const url = which === 'female' ? './assets/hero_female.glb?v=16' : './assets/hero_male.glb?v=16';
+    const url = which === 'female' ? './assets/hero_female.glb?v=17' : './assets/hero_male.glb?v=16';
     try {
       const gltf = await gltfLoader.loadAsync(url);
       avatars[which] = prepAvatarScene(gltf, which === 'female');

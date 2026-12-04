@@ -204,21 +204,21 @@ def build_sculpted_stocking_legs_and_heels(arm, root_parent, stock_mat, heel_mat
         toe_h, _ = bpos(f"{side}ToeBase")
 
         # --- 1. ANATOMICAL SLENDER FEMALE LEG IN SHEER BLACK STOCKINGS ---
-        # Profile stations: (t along leg 0=upper thigh .. 1=ankle/instep, rx, ry, y_offset, x_offset)
+        # Natural feminine thigh-to-calf curve shifted gently inward so inner thighs never look splayed!
         # Note: -Y is forward (shin/knee front), +Y is backward (calf curve)
         stations = [
-            (0.00, 0.056, 0.058,  0.004, -0.008 * sgn),  # Upper thigh tucked cleanly inside skirt
-            (0.08, 0.056, 0.058,  0.003, -0.006 * sgn),
-            (0.18, 0.056, 0.058,  0.002, -0.004 * sgn),
-            (0.30, 0.054, 0.056,  0.000, -0.002 * sgn),  # Lower thigh visible right below mini-skirt!
-            (0.41, 0.047, 0.049, -0.002,  0.000),        # Above knee
-            (0.49, 0.044, 0.046, -0.004,  0.000),        # Knee cap
-            (0.55, 0.043, 0.045,  0.002,  0.000),        # Below knee
-            (0.64, 0.048, 0.053,  0.011,  0.002 * sgn),  # Sculpted feminine calf peak
-            (0.73, 0.044, 0.049,  0.010,  0.001 * sgn),
-            (0.84, 0.035, 0.038,  0.005,  0.000),        # Lower calf taper
-            (0.94, 0.029, 0.032,  0.001,  0.000),        # Slender ankle
-            (1.00, 0.030, 0.035, -0.004,  0.000),        # Ankle joint into heel
+            (0.00, 0.068, 0.070,  0.004, -0.015 * sgn),  # Upper thigh tucked cleanly inside skirt
+            (0.10, 0.066, 0.068,  0.003, -0.013 * sgn),
+            (0.22, 0.062, 0.064,  0.002, -0.010 * sgn),
+            (0.32, 0.056, 0.058,  0.000, -0.006 * sgn),  # Lower thigh right below mini-skirt
+            (0.42, 0.049, 0.051, -0.002, -0.003 * sgn),  # Above knee
+            (0.49, 0.046, 0.048, -0.004, -0.001 * sgn),  # Knee cap
+            (0.56, 0.045, 0.047,  0.002,  0.000),        # Below knee
+            (0.65, 0.050, 0.055,  0.012,  0.002 * sgn),  # Sculpted feminine calf peak
+            (0.74, 0.046, 0.050,  0.010,  0.001 * sgn),
+            (0.84, 0.036, 0.039,  0.005,  0.000),        # Lower calf taper
+            (0.93, 0.030, 0.033,  0.001,  0.000),        # Slender ankle
+            (1.00, 0.031, 0.035, -0.002,  0.000),        # Ankle joint
         ]
         n_seg = 28
         rings = []
@@ -256,25 +256,44 @@ def build_sculpted_stocking_legs_and_heels(arm, root_parent, stock_mat, heel_mat
                 leg_weights.append(w)
             rings.append((t, ring))
 
-        # Add arched stocking-covered foot instep smoothly extending down into the pump!
-        foot_stations = [
-            (0.35, 0.031, 0.030, 0.015),  # High arched instep
-            (0.70, 0.032, 0.022, 0.004),  # Mid foot inside shoe vamp
-            (1.00, 0.024, 0.014, 0.002),  # Forefoot inside toe box
+        # --- 1b. SMOOTH CONVEX ARCHED INSTEP & FOREFOOT (MONOTONIC FORWARD CURVE — ZERO ANKLE CREASE!) ---
+        # Ground plane of her rest feet is z = -1.077
+        ground_z = -1.077
+        heel_x = ank_h.x
+        heel_y = ank_h.y + 0.016
+        toe_x = toe_h.x
+        toe_y = toe_h.y - 0.048
+        # Start strictly forward/downward from ank_h and taper cleanly INSIDE the patent toe box!
+        # (u_from_ankle, z_above_ground, rx_half_width, r_front_back, pitch_deg)
+        foot_curve = [
+            (0.10, 0.088, 0.030, 0.031, 18.0),  # Smooth ankle-to-instep transition
+            (0.24, 0.070, 0.030, 0.026, 38.0),  # Convex upper instep arch
+            (0.40, 0.050, 0.030, 0.021, 58.0),  # Mid instep curving smoothly into vamp
+            (0.56, 0.031, 0.029, 0.016, 74.0),  # Entering patent leather vamp
+            (0.72, 0.018, 0.023, 0.010, 86.0),  # Tucked strictly inside pointed toe box!
         ]
-        for ft_u, rx, rz, z_lift in foot_stations:
-            c_ft = ank_h.lerp(toe_h, ft_u) + Vector((0.0, 0.0, z_lift))
-            w_ft = {b_ft: 1.0 - ft_u * 0.4, b_to: ft_u * 0.4}
+        for fi, (fu, z_abv, rx, r_fb, pitch_deg) in enumerate(foot_curve):
+            cy = ank_h.y + (toe_y - ank_h.y) * fu
+            cx = ank_h.x + (toe_x - ank_h.x) * fu
+            cz = ground_z + z_abv
+            pr = math.radians(pitch_deg)
+            cp, sp = math.cos(pr), math.sin(pr)
+            w_ft = {b_ft: 1.0} if fu < 0.60 else {b_ft: 0.70, b_to: 0.30}
             ring = []
             for j in range(n_seg):
                 ang = (j / n_seg) * 2.0 * math.pi
-                px = c_ft.x + math.sin(ang) * rx
-                py = c_ft.y - math.cos(ang) * (rx * 0.85)
-                pz = c_ft.z + math.cos(ang) * rz * 0.35
+                local_f = math.cos(ang) * r_fb
+                px = cx + math.sin(ang) * rx
+                py = cy - local_f * cp
+                pz = cz + local_f * sp
                 v = bm_leg.verts.new((px, py, pz))
                 ring.append(v)
                 leg_weights.append(w_ft)
-            rings.append((1.0 + ft_u * 0.1, ring))
+            rings.append((1.0 + (fi + 1) * 0.02, ring))
+
+        # Cap forefoot cleanly inside toe box
+        f_cap = bm_leg.faces.new(rings[-1][1])
+        f_cap.smooth = True
 
         # Connect rings into smooth quads with cylindrical UV (u=0 front center, u=0.25 side, u=0.5 back)
         for ri in range(len(rings) - 1):
@@ -292,25 +311,17 @@ def build_sculpted_stocking_legs_and_heels(arm, root_parent, stock_mat, heel_mat
                 for lp, uv_val in zip(f.loops, uvs):
                     lp[uv_leg].uv = uv_val
 
-        # --- 2. SLEEK GLOSSY BLACK POINTED-TOE STILETTO HIGH HEELS ---
-        # Ground plane of her rest feet is z = -1.077
-        ground_z = -1.077
-        heel_x = ank_h.x
-        heel_y = ank_h.y + 0.020
-        toe_x = toe_h.x
-        toe_y = toe_h.y - 0.048  # Classic sleek pointed-toe extension!
-
-        # 2a) Glossy black pump upper body (from heel counter -> arch -> pointed toe box)
-        # Slices along foot from back (+Y) to pointed tip (-Y):
-        # (frac 0=heel back .. 1=pointed toe, half_width, bottom_z, top_z)
+        # --- 2. SLEEK GLOSSY BLACK POINTED-TOE STILETTO HIGH HEELS (TIGHTLY ENCLOSING TOE BOX!) ---
+        # Slices along foot from heel counter (+Y) to pointed tip (-Y):
+        # (frac, half_width, bottom_z, top_z)
         pump_slices = [
-            (0.00, 0.025, ground_z + 0.068, ground_z + 0.118),  # Heel counter back
-            (0.14, 0.032, ground_z + 0.060, ground_z + 0.106),  # Ankle cup
-            (0.32, 0.032, ground_z + 0.042, ground_z + 0.064),  # Low-cut elegant side scoop!
-            (0.55, 0.036, ground_z + 0.012, ground_z + 0.040),  # Ball of foot / vamp start
-            (0.76, 0.035, ground_z + 0.002, ground_z + 0.030),  # Forefoot
-            (0.92, 0.022, ground_z + 0.003, ground_z + 0.020),  # Tapered toe
-            (1.00, 0.007, ground_z + 0.006, ground_z + 0.013),  # Sleek pointed tip
+            (0.00, 0.029, ground_z + 0.070, ground_z + 0.126),  # Heel counter back hugging Achilles
+            (0.14, 0.035, ground_z + 0.062, ground_z + 0.106),  # Ankle cup
+            (0.32, 0.035, ground_z + 0.044, ground_z + 0.064),  # Sleek low-cut d'Orsay side scoop
+            (0.50, 0.037, ground_z + 0.016, ground_z + 0.048),  # Vamp throat cleanly enclosing instep
+            (0.68, 0.037, ground_z + 0.003, ground_z + 0.042),  # Full patent leather ball of foot
+            (0.86, 0.026, ground_z + 0.002, ground_z + 0.031),  # Tapered pointed toe box
+            (1.00, 0.007, ground_z + 0.004, ground_z + 0.015),  # Sleek pointed tip
         ]
         n_p = 18
         p_rings = []
@@ -558,94 +569,113 @@ def build_ol_white_shirt_and_skirt(arm, body_obj, root_parent, shirt_mat, skirt_
     bpy.ops.object.modifier_apply(modifier=sol.name)
     detail_obj.select_set(False)
 
-    # --- 2. FITTED HIGH-WAISTED BLACK JAPANESE OL SHORT PENCIL SKIRT + LEATHER BELT ---
-    skirt_obj = create_skinned_mesh_obj("OL_BlackPencilSkirt", arm, root_parent, skirt_mat)
-    skirt_obj.data.materials.append(belt_mat)
-    skirt_obj.data.materials.append(buckle_mat)
-
-    bm_sk = bmesh.new()
-    sk_weights = []
+    # --- 2. REAL ARTIST-MODELED MARVELOUS DESIGNER / STYLE3D BELTED SHORT SKIRT ---
+    # Replaces procedural cylinder skirt with genuine tailored Sketchfab Style3DMeta garment!
     b_hip = find_bone_name(arm, "Hips")
     b_sp  = find_bone_name(arm, "Spine")
     b_lup = find_bone_name(arm, "LeftUpLeg")
     b_rup = find_bone_name(arm, "RightUpLeg")
 
-    # Tailored high-waisted black OL pencil mini-skirt (z from +0.094 waist down to -0.320 mid-thigh!)
-    # Generous front/back Y clearance + strong UpLeg blending at hem -> ZERO thigh clipping when striding!
-    skirt_slices = [
-        (+0.102, 0.136, 0.106, -0.005, 1),  # Belt top (cleanly wraps tucked blouse!)
-        (+0.066, 0.140, 0.108, -0.004, 1),  # Belt bottom
-        (+0.030, 0.156, 0.118, -0.002, 0),  # Upper hip
-        (-0.025, 0.175, 0.132, +0.000, 0),  # Full hip
-        (-0.095, 0.181, 0.140, -0.002, 0),  # Lower hip
-        (-0.175, 0.180, 0.144, -0.005, 0),  # Upper thigh
-        (-0.250, 0.178, 0.146, -0.007, 0),  # Mid thigh
-        (-0.320, 0.176, 0.146, -0.008, 0),  # Crisp mini-skirt hem!
-    ]
-    n_sk = 48
-    sk_rings = []
-    for sz, rx, ry, y_off, mat_i in skirt_slices:
-        ring = []
-        for j in range(n_sk):
-            ang = (j / n_sk) * 2.0 * math.pi
-            px = math.cos(ang) * rx
-            py = y_off + math.sin(ang) * ry
-            if math.sin(ang) > 0 and -0.14 <= sz <= 0.01:
-                py += 0.012 * (math.sin(ang) ** 2)
-            v = bm_sk.verts.new((px, py, sz))
-            ring.append(v)
+    skirt_blend = CHAR_DIR / "style3d_skirt_raw.blend"
+    with bpy.data.libraries.load(str(skirt_blend), link=False) as (df, dt):
+        dt.objects = [n for n in df.objects if n.startswith("Object_")]
+    sk_parts = [o for o in dt.objects if o is not None and o.type == "MESH"]
+    for o in sk_parts:
+        bpy.context.scene.collection.objects.link(o)
 
-            if sz >= 0.03:
-                w = {b_hip: 0.65, b_sp: 0.35}
-            elif sz >= -0.04:
-                w = {b_hip: 1.0}
-            else:
-                # Strong smooth UpLeg tracking toward the lower hem so walking legs NEVER clip out!
-                t_hem = min(1.0, (-0.04 - sz) / 0.28)
-                leg_blend = 0.20 + 0.76 * (t_hem ** 0.85)
-                side_l = max(0.0, min(1.0, (px / rx + 0.18) / 0.36))
-                side_r = 1.0 - side_l
-                w = {
-                    b_hip: 1.0 - leg_blend,
-                    b_lup: leg_blend * side_l,
-                    b_rup: leg_blend * side_r,
-                }
-            sk_weights.append(w)
-        sk_rings.append((mat_i, ring))
+    # Bake world transforms into each part and join into one clean skinned skirt object
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in sk_parts:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = sk_parts[0]
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    if len(sk_parts) > 1:
+        bpy.ops.object.join()
+    skirt_obj = bpy.context.view_layer.objects.active
+    skirt_obj.name = "OL_BlackPencilSkirt"
+    skirt_obj.data.name = "OL_BlackPencilSkirt_Mesh"
 
-    for ri in range(len(sk_rings) - 1):
-        mat_i, r0 = sk_rings[ri]
-        _, r1 = sk_rings[ri + 1]
-        for j in range(n_sk):
-            jn = (j + 1) % n_sk
-            f = bm_sk.faces.new((r0[j], r1[j], r1[jn], r0[jn]))
-            f.smooth = True
-            f.material_index = mat_i
+    # UV-preserving decimate from 152K -> ~20K crisp triangles (preserves all stitching, pockets, belt & folds!)
+    dec_sk = skirt_obj.modifiers.new("DecimateSkirt", "DECIMATE")
+    dec_sk.ratio = 0.14
+    dec_sk.delimit = {"UV", "SEAM"}
+    bpy.ops.object.modifier_apply(modifier=dec_sk.name)
 
-    # Stylish slim gold belt buckle at center-front of waist (z=+0.074, y=-0.104)
-    ret_b = bmesh.ops.create_cube(bm_sk, size=1.0, matrix=Matrix.Translation((0.0, -0.103, 0.074)) @ Matrix.Diagonal((0.034, 0.010, 0.028, 1.0)))
-    for v in ret_b["verts"]:
-        sk_weights.append({b_hip: 0.65, b_sp: 0.35})
-    for f in bm_sk.faces:
-        if all(v in ret_b["verts"] for v in f.verts):
-            f.material_index = 2
+    # Style3D glTF raw meshes have -Y = up (belt at -Y, hem at +Y) and -Z = front (zipper/buckle/pockets);
+    # Convert to Blender Z-up facing -Y (her front): (x, y, z)_raw -> (-x, +z, -y)_zup!
+    for v in skirt_obj.data.vertices:
+        ox, oy, oz = v.co.x, v.co.y, v.co.z
+        v.co.x = -ox
+        v.co.y = oz
+        v.co.z = -oy
+    skirt_obj.data.update()
 
-    bmesh.ops.recalc_face_normals(bm_sk, faces=bm_sk.faces)
-    bm_sk.to_mesh(skirt_obj.data)
-    bm_sk.free()
-    for vi, wd in enumerate(sk_weights):
-        for bn, wv in wd.items():
+    vs = [v.co for v in skirt_obj.data.vertices]
+    mn_x, mx_x = min(v.x for v in vs), max(v.x for v in vs)
+    mn_y, mx_y = min(v.y for v in vs), max(v.y for v in vs)
+    mn_z, mx_z = min(v.z for v in vs), max(v.z for v in vs)
+    cx = 0.5 * (mn_x + mx_x)
+    cy = 0.5 * (mn_y + mx_y)
+    cur_h = max(mx_z - mn_z, 1e-4)
+    cur_w = max(mx_x - mn_x, 1e-4)
+    cur_d = max(mx_y - mn_y, 1e-4)
+
+    # Target tailored waist-hugging fit: height 0.435m (z in [-0.325, +0.110]), width 0.372m, depth 0.288m
+    sx = 0.372 / cur_w
+    sy = 0.288 / cur_d
+    sz = 0.435 / cur_h
+    for v in skirt_obj.data.vertices:
+        v.co.x = (v.co.x - cx) * sx
+        v.co.y = (v.co.y - cy) * sy - 0.012
+        v.co.z = -0.325 + (v.co.z - mn_z) * sz
+    skirt_obj.data.update()
+
+    # Smooth shade & rename main fabric material to OL_BlackSkirt so fitting-room color changer works!
+    for p in skirt_obj.data.polygons:
+        p.use_smooth = True
+    for m in skirt_obj.data.materials:
+        if not m:
+            continue
+        if "uniform_1001" in m.name:
+            m.name = "OL_BlackSkirt"
+            if m.use_nodes:
+                nt = m.node_tree
+                bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+                if bsdf:
+                    em = bsdf.inputs.get("Emission Color")
+                    if em and em.is_linked:
+                        for lk in list(em.links):
+                            nt.links.remove(lk)
+                    if "Emission Strength" in bsdf.inputs:
+                        bsdf.inputs["Emission Strength"].default_value = 0.0
+                    bsdf.inputs["Roughness"].default_value = 0.46
+        elif "buckle" in m.name.lower() or "puller" in m.name.lower() or "slider" in m.name.lower():
+            m.name = "OL_GoldBuckle" if "buckle" in m.name.lower() else m.name
+
+    # Parent & bind smooth analytical Mixamo Hips/Spine/UpLeg weights
+    skirt_obj.parent = root_parent
+    skirt_obj.matrix_world = Matrix.Identity(4)
+    for b in arm.data.bones:
+        skirt_obj.vertex_groups.new(name=b.name)
+    mod_arm = skirt_obj.modifiers.new("Armature", "ARMATURE")
+    mod_arm.object = arm
+
+    for vi, v in enumerate(skirt_obj.data.vertices):
+        sz_v = v.co.z
+        px_v = v.co.x
+        if sz_v >= 0.025:
+            w = {b_hip: 0.65, b_sp: 0.35}
+        elif sz_v >= -0.05:
+            w = {b_hip: 1.0}
+        else:
+            t_hem = min(1.0, (-0.05 - sz_v) / 0.27)
+            leg_blend = 0.18 + 0.72 * (t_hem ** 0.85)
+            side_l = max(0.0, min(1.0, (px_v / 0.165 + 0.18) / 0.36))
+            side_r = 1.0 - side_l
+            w = {b_hip: 1.0 - leg_blend, b_lup: leg_blend * side_l, b_rup: leg_blend * side_r}
+        for bn, wv in w.items():
             if wv > 1e-4:
                 skirt_obj.vertex_groups[bn].add([vi], wv, "REPLACE")
-
-    # Add tiny Solidify on skirt so hem looks crisp & double-sided from low camera angles!
-    bpy.context.view_layer.objects.active = skirt_obj
-    skirt_obj.select_set(True)
-    sol_sk = skirt_obj.modifiers.new("SkirtThick", "SOLIDIFY")
-    sol_sk.thickness = 0.005
-    bpy.ops.object.modifier_move_to_index(modifier=sol_sk.name, index=0)
-    bpy.ops.object.modifier_apply(modifier=sol_sk.name)
-    skirt_obj.select_set(False)
 
     return shirt_obj, detail_obj, skirt_obj
 
@@ -1042,13 +1072,14 @@ def build_japanese_ol_female():
 
     # 4. Bake LIVELY 120-frame breathing/weight-shift/head-glance Idle + graceful narrow-stance Walk!
     # Poised straight feminine standing stance (parallel slender legs, arms relaxed gracefully by waist!)
+    # Graceful straight-legged feminine standing posture (ZERO knock-knees, ZERO duck-splay!)
     female_idle_tuck = {
-        "LeftUpLeg":    Euler((0.0, math.radians(+4.2), 0.0), "XYZ"),
-        "RightUpLeg":   Euler((0.0, math.radians(-4.2), 0.0), "XYZ"),
-        "LeftLeg":      Euler((0.0, math.radians(+2.5), 0.0), "XYZ"),
-        "RightLeg":     Euler((0.0, math.radians(-2.5), 0.0), "XYZ"),
-        "LeftFoot":     Euler((0.0, math.radians(-5.5), 0.0), "XYZ"),
-        "RightFoot":    Euler((0.0, math.radians(+5.5), 0.0), "XYZ"),
+        "LeftUpLeg":    Euler((0.0, math.radians(+2.6), 0.0), "XYZ"),
+        "RightUpLeg":   Euler((0.0, math.radians(-2.6), 0.0), "XYZ"),
+        "LeftLeg":      Euler((0.0, math.radians(+1.4), 0.0), "XYZ"),
+        "RightLeg":     Euler((0.0, math.radians(-1.4), 0.0), "XYZ"),
+        "LeftFoot":     Euler((0.0, math.radians(-3.5), 0.0), "XYZ"),
+        "RightFoot":    Euler((0.0, math.radians(+3.5), 0.0), "XYZ"),
         "LeftArm":      Euler((0.0, math.radians(+13.5), 0.0), "XYZ"),
         "RightArm":     Euler((0.0, math.radians(-13.5), 0.0), "XYZ"),
         "LeftForeArm":  Euler((math.radians(-8.0), math.radians(+7.0), 0.0), "XYZ"),
