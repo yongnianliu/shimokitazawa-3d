@@ -73,23 +73,44 @@ function prepAvatarScene(gltf, isFemale) {
       o.receiveShadow = true;
       o.frustumCulled = false; // Prevent skinned mesh frustum pop in close 3rd-person view
       const mats = Array.isArray(o.material) ? o.material : [o.material];
-      for (const m of mats) {
-        if (!m) continue;
-        m.envMapIntensity = 0.52;
+      const nextMats = mats.map((m) => {
+        if (!m) return m;
         const mn = (m.name || '').toLowerCase();
+        if (mn.includes('stockings')) {
+          // Real-time WebGL sheer black nylon stocking sheen (Fresnel silk highlight!)
+          const phys = new THREE.MeshPhysicalMaterial({
+            map: m.map || null,
+            color: m.color ? m.color.clone() : new THREE.Color(0xffffff),
+            roughness: 0.34,
+            metalness: 0.04,
+            sheen: 0.68,
+            sheenRoughness: 0.34,
+            sheenColor: new THREE.Color(0x5a4136),
+            envMapIntensity: 0.72,
+          });
+          phys.name = m.name;
+          return phys;
+        }
+        m.envMapIntensity = mn.includes('patent') || mn.includes('buckle') ? 1.10 : 0.52;
         if (mn.includes('hair') || mn.includes('lash')) {
           m.alphaTest = 0.35;
           m.transparent = false;
           m.depthWrite = true;
           m.side = THREE.DoubleSide;
           m.roughness = Math.max(m.roughness ?? 0.85, 0.82);
+        } else if (mn.includes('patent') || mn.includes('buckle') || mn.includes('pearl') || mn.includes('belt')) {
+          m.transparent = false;
+          m.opacity = 1.0;
+          m.depthWrite = true;
         } else {
           m.transparent = false;
           m.opacity = 1.0;
           m.depthWrite = true;
           m.roughness = Math.max(m.roughness ?? 0.72, 0.68);
         }
-      }
+        return m;
+      });
+      o.material = Array.isArray(o.material) ? nextMats : nextMats[0];
     }
   });
 
@@ -144,7 +165,7 @@ export function createProtagonist(initialGender = 'female', gltfLoader = null) {
   async function ensureGenderLoaded(which) {
     if (!gltfLoader || avatars[which] || loading[which]) return;
     loading[which] = true;
-    const url = which === 'female' ? './assets/hero_female.glb?v=13' : './assets/hero_male.glb?v=13';
+    const url = which === 'female' ? './assets/hero_female.glb?v=14' : './assets/hero_male.glb?v=14';
     try {
       const gltf = await gltfLoader.loadAsync(url);
       avatars[which] = prepAvatarScene(gltf, which === 'female');
@@ -196,11 +217,11 @@ export function createProtagonist(initialGender = 'female', gltfLoader = null) {
     const walkW = THREE.MathUtils.clamp(speedBlend, 0, 1);
     if (av.idleAction && av.walkAction) {
       av.idleAction.setEffectiveWeight(1.0 - walkW);
-      av.idleAction.timeScale = 0.85;
+      av.idleAction.timeScale = 1.0;
       av.walkAction.setEffectiveWeight(walkW);
       av.walkAction.timeScale = 0.82 + speedBlend * 0.38;
     } else if (av.idleAction) {
-      av.idleAction.timeScale = 0.85;
+      av.idleAction.timeScale = 1.0;
     }
     av.mixer.update(dt);
 
