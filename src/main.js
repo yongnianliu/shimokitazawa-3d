@@ -117,8 +117,13 @@ let currentMood = sampleTOD(currentTodHours);
 const sky = createAnimeSky(currentMood);
 scene.add(sky.mesh);
 
+const gltfLoader = new GLTFLoader();
+const dracoLoader = new DRACOLoader();
+dracoLoader.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/');
+gltfLoader.setDRACOLoader(dracoLoader);
+
 const weatherFX = createWeatherFX(scene);
-const protagonist = createProtagonist('female');
+const protagonist = createProtagonist('female', gltfLoader);
 protagonist.root.position.set(0, 0.052, 5.4);
 scene.add(protagonist.root);
 
@@ -138,6 +143,7 @@ function mountKonbini(pos, rotY) {
   konbiniStore = createKonbiniStore({
     position: pos,
     rotationY: rotY,
+    gltfLoader,
     onDoorOpen: () => {
       ambientAudio.playKonbiniChime();
       if (!shopOpen) showToast('🔔 いらっしゃいませ！（便利店自动门已开启）', 2200);
@@ -997,11 +1003,6 @@ ui.btnExport.addEventListener('click', () => {
 });
 
 /* ---------- Phase 2 Bridge: Load Mac mini M4 Blender/PLATEAU .glb into this HDR Sunset Pipeline ---------- */
-const gltfLoader = new GLTFLoader();
-const dracoLoader = new DRACOLoader();
-dracoLoader.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/');
-gltfLoader.setDRACOLoader(dracoLoader);
-
 let customGlbRoot = null;
 let customGlbWetMeshes = [];
 let customGlbGiMats = [];
@@ -1209,9 +1210,9 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
     scene.add(root);
     customGlbRoot = root;
 
-    // Mount Enterable Japanese Konbini right on the open South-East street corner of the Tokyo alley!
-    // Alley ends at z=+8.02; Konbini spans x=[1.8..7.0], z=[8.7..14.1], automatic glass doors facing -X at x=+1.8, z=+11.4!
-    mountKonbini(new THREE.Vector3(4.4, 0.052, 11.4), -Math.PI * 0.5);
+    // Mount Enterable GTA6-level Japanese Konbini right on the open South-East street corner of the Tokyo alley!
+    // Alley ends at z=+8.02; Konbini spans x=[1.8..7.2], z=[8.6..14.4], automatic glass doors facing -X at x=+1.8, z=+11.5!
+    mountKonbini(new THREE.Vector3(4.5, 0.052, 11.5), -Math.PI * 0.5);
 
     controls.minDistance = 2.0;
     applyMood(currentMoodKey);
@@ -1385,11 +1386,11 @@ function animate(now) {
 
       if (customGlbRoot && ui.chkCollide.checked) {
         // Keep protagonist cleanly inside the 1:1 Tokyo alley corridor & south Konbini street plaza
-        nz = THREE.MathUtils.clamp(nz, -6.1, 14.8);
+        nz = THREE.MathUtils.clamp(nz, -6.1, 15.0);
         if (nz < 8.15) {
           nx = THREE.MathUtils.clamp(nx, -0.82, 0.82);
         } else {
-          nx = THREE.MathUtils.clamp(nx, -3.6, 6.85);
+          nx = THREE.MathUtils.clamp(nx, -3.6, 7.05);
         }
       } else {
         const resolved = resolveWalkCollision(nx, nz, 0.55);
