@@ -279,7 +279,7 @@ export function createProtagonist(initialGender = 'female', gltfLoader = null) {
   async function ensureGenderLoaded(which) {
     if (!gltfLoader || avatars[which] || loading[which]) return;
     loading[which] = true;
-    const url = which === 'female' ? './assets/hero_female.glb?v=14' : './assets/hero_male.glb?v=14';
+    const url = which === 'female' ? './assets/hero_female.glb?v=16' : './assets/hero_male.glb?v=16';
     try {
       const gltf = await gltfLoader.loadAsync(url);
       avatars[which] = prepAvatarScene(gltf, which === 'female');

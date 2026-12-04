@@ -19,9 +19,9 @@ import { buildCityScene } from './cityBuilder.js';
 import { fetchLiveOSM } from './osmLoader.js';
 import { createHDRPipeline, createPlanarReflector } from './postFx.js';
 import { WEATHER_PRESETS, createWeatherFX, sampleTOD } from './todWeather.js';
-import { createProtagonist } from './playerCharacter.js?v=15';
+import { createProtagonist } from './playerCharacter.js?v=16';
 import { KONBINI_ITEMS, createKonbiniStore } from './konbiniStore.js?v=13';
-import { createClothingStore } from './clothingStore.js?v=1';
+import { createClothingStore } from './clothingStore.js?v=16';
 
 /* =========================================================
  *  下北沢・雨后黄昏 3D (v4.1 Web 标杆 + Mac mini M4 GLB 预览桥接)
@@ -178,6 +178,7 @@ function mountBoutique(pos, rotY) {
   boutiqueStore = createClothingStore({
     position: pos,
     rotationY: rotY,
+    gltfLoader,
     onDoorOpen: () => {
       ambientAudio.playKonbiniChime();
       showToast('👗 いらっしゃいませ！FURUGI 古着店 · 走近试衣间可换装', 2600);

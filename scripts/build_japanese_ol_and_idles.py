@@ -423,16 +423,16 @@ def build_ol_white_shirt_and_skirt(arm, body_obj, root_parent, shirt_mat, skirt_
     to_del = []
     for v in bm.verts:
         wp = mw @ v.co
-        # Check if vertex is on arms (outside torso |x| > 0.115 and above wrist z > b_lhand.z + 0.03)
-        is_arm = (abs(wp.x) > 0.115) and (wp.z > b_lhand.z + 0.035) and (wp.z < 0.308)
-        # Keep torso tucked neatly into top of waist belt (z >= 0.062) up to collar (z <= 0.322)
-        is_torso = (abs(wp.x) <= 0.155) and (0.062 <= wp.z <= 0.322)
+        # Check if vertex is on arms (extend sleeve deeply into cuff so zero gap at wrist!)
+        is_arm = (abs(wp.x) > 0.115) and (wp.z > b_lhand.z + 0.008) and (wp.z < 0.332)
+        # Keep torso tucked deeply inside waist belt (z >= 0.042) up to collar (z <= 0.335)
+        is_torso = (abs(wp.x) <= 0.160) and (0.042 <= wp.z <= 0.335)
         # Clean tailored V-neck collar cutout on front chest (-Y side)
         if is_torso and wp.y < 0.015 and wp.z > 0.220:
-            v_width = 0.050 * ((wp.z - 0.220) / 0.100)
+            v_width = 0.048 * ((wp.z - 0.220) / 0.115)
             if abs(wp.x) < v_width:
                 is_torso = False
-        if wp.z > 0.322:
+        if wp.z > 0.335:
             is_torso = False
             is_arm = False
         if not (is_torso or is_arm):
@@ -445,10 +445,10 @@ def build_ol_white_shirt_and_skirt(arm, body_obj, root_parent, shirt_mat, skirt_
     bm.normal_update()
     for v in bm.verts:
         wp = mw @ v.co
-        if wp.z < 0.095 and abs(wp.x) <= 0.145:
-            # Taper neatly inward at waist so white shirt tucks RAZOR-CLEANLY inside the black belt!
-            t_w = max(0.0, (wp.z - 0.062) / 0.033)
-            push = 0.001 + 0.0065 * t_w
+        if wp.z < 0.118 and abs(wp.x) <= 0.155:
+            # Taper strictly inward at waist so white shirt tucks RAZOR-CLEANLY inside the black belt!
+            t_w = max(0.0, min(1.0, (wp.z - 0.082) / 0.036))
+            push = -0.004 + 0.012 * t_w
         else:
             push = 0.0095 if abs(wp.x) > 0.12 else 0.0080
         v.co += v.normal * (push / loc_scale)
@@ -481,11 +481,11 @@ def build_ol_white_shirt_and_skirt(arm, body_obj, root_parent, shirt_mat, skirt_
     for i in range(n_col + 1):
         u = i / n_col
         ang = -0.82 * math.pi + u * (1.64 * math.pi)  # 0 = +Y (back), ±0.82pi = front V-neck
-        rx_in, ry_in = 0.054, 0.058
-        rx_out, ry_out = 0.092, 0.084
+        rx_in, ry_in = 0.052, 0.056
+        rx_out, ry_out = 0.096, 0.088
         front_factor = max(0.0, -math.cos(ang))
-        z_base = 0.336 - front_factor * 0.064
-        z_tip  = 0.304 - front_factor * 0.072
+        z_base = 0.340 - front_factor * 0.056
+        z_tip  = 0.296 - front_factor * 0.068
         x_in  = math.sin(ang) * rx_in
         y_in  = 0.010 + math.cos(ang) * ry_in
         x_out = math.sin(ang) * rx_out
@@ -510,15 +510,15 @@ def build_ol_white_shirt_and_skirt(arm, body_obj, root_parent, shirt_mat, skirt_
         fa_h = arm.matrix_world @ arm.data.bones[b_fa].head_local
         hd_h = arm.matrix_world @ arm.data.bones[b_hd].head_local
         axis = (hd_h - fa_h).normalized()
-        c_top = fa_h.lerp(hd_h, 0.74)
-        c_bot = fa_h.lerp(hd_h, 0.93)
+        c_top = fa_h.lerp(hd_h, 0.70)
+        c_bot = fa_h.lerp(hd_h, 0.94)
         u_vec = axis.cross(Vector((0, 1, 0)))
         if u_vec.length < 1e-3:
             u_vec = axis.cross(Vector((1, 0, 0)))
         u_vec.normalize()
         v_vec = axis.cross(u_vec).normalized()
         c_rings = []
-        for pt, cr in [(c_top, 0.032), (c_bot, 0.029)]:
+        for pt, cr in [(c_top, 0.035), (c_bot, 0.031)]:
             ring = []
             for j in range(18):
                 ang = (j / 18) * 2.0 * math.pi
@@ -573,8 +573,8 @@ def build_ol_white_shirt_and_skirt(arm, body_obj, root_parent, shirt_mat, skirt_
     # Tailored high-waisted black OL pencil mini-skirt (z from +0.094 waist down to -0.320 mid-thigh!)
     # Generous front/back Y clearance + strong UpLeg blending at hem -> ZERO thigh clipping when striding!
     skirt_slices = [
-        (+0.096, 0.132, 0.102, -0.005, 1),  # Belt top
-        (+0.066, 0.138, 0.106, -0.004, 1),  # Belt bottom
+        (+0.102, 0.136, 0.106, -0.005, 1),  # Belt top (cleanly wraps tucked blouse!)
+        (+0.066, 0.140, 0.108, -0.004, 1),  # Belt bottom
         (+0.030, 0.156, 0.118, -0.002, 0),  # Upper hip
         (-0.025, 0.175, 0.132, +0.000, 0),  # Full hip
         (-0.095, 0.181, 0.140, -0.002, 0),  # Lower hip
@@ -1004,10 +1004,10 @@ def build_japanese_ol_female():
     del_verts = []
     for v in bm.verts:
         wp = mw @ v.co
-        # Keep head/neck/hair above collar, clean inner collarbone V-neck skin (no black halter strap!), and hands!
-        keep_head_neck = wp.z >= 0.320
+        # Keep head/neck/hair above collar (strip dark shoulder straps!), clean inner collarbone V-neck skin, and hands!
+        keep_head_neck = (wp.z >= 0.334) or (wp.z >= 0.305 and abs(wp.x) < 0.056)
         keep_vneck_chest = (0.215 <= wp.z < 0.320) and (wp.y < 0.015) and (abs(wp.x) < 0.044)
-        keep_hands = (abs(wp.x) > 0.215) and (b_lhand_z - 0.12 <= wp.z <= b_lhand_z + 0.055)
+        keep_hands = (abs(wp.x) > 0.215) and (b_lhand_z - 0.12 <= wp.z <= b_lhand_z + 0.032)
         if not (keep_head_neck or keep_vneck_chest or keep_hands):
             del_verts.append(v)
     bmesh.ops.delete(bm, geom=del_verts, context="VERTS")

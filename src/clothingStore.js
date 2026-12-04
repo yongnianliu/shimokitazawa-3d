@@ -163,7 +163,7 @@ const PALETTE = [
   0xe5b9c4, 0x3a3f5a, 0xcfa83f, 0x7b2e45, 0x9aa3a8, 0x55806f, 0xe9d8b5, 0xd96d3c,
 ];
 
-export function createClothingStore({ position, rotationY = 0, onDoorOpen = null }) {
+export function createClothingStore({ position, rotationY = 0, gltfLoader = null, onDoorOpen = null }) {
   const root = new THREE.Group();
   root.name = 'ClothingStore';
   root.position.copy(position);
@@ -247,98 +247,60 @@ export function createClothingStore({ position, rotationY = 0, onDoorOpen = null
   root.add(blade);
   box(0.46, 0.46, 0.03, shared.black, W / 2 + 0.22, 2.35, fz + 0.13);
 
-  /* ----- 灯光 ----- */
+  /* ----- 灯光（明亮暖白精品店射灯 + 试衣间三点人像棚拍光） ----- */
   const lights = [];
-  for (const [x, z, i] of [[-1.7, 1.3, 5.0], [1.7, 1.3, 5.0], [-1.7, -1.4, 4.6], [1.9, -1.4, 4.6]]) {
-    const pl = new THREE.PointLight(0xfff0dc, i, 8.5, 1.5);
+  for (const [x, z, i] of [[-1.7, 1.3, 7.2], [1.7, 1.3, 7.2], [-1.7, -1.4, 6.8], [1.9, -1.4, 6.8]]) {
+    const pl = new THREE.PointLight(0xfff5e8, i, 10.5, 1.45);
     pl.position.set(x, 2.8, z);
     root.add(pl);
     lights.push(pl);
     box(1.0, 0.03, 0.34, shared.led, x, H - 0.03, z);
   }
-  const boothLight = new THREE.PointLight(0xfff6ea, 0.0, 6.0, 1.4);
-  boothLight.position.set(0.0, 2.35, BOOTH_Z + 1.3);
-  root.add(boothLight);
+  const boothKey = new THREE.PointLight(0xfff8f0, 0.0, 8.5, 1.35);
+  boothKey.position.set(0.85, 2.25, BOOTH_Z + 1.55);
+  root.add(boothKey);
+  const boothFill = new THREE.PointLight(0xf2f7ff, 0.0, 8.5, 1.35);
+  boothFill.position.set(-0.95, 1.85, BOOTH_Z + 1.45);
+  root.add(boothFill);
+  const boothRim = new THREE.PointLight(0xffead2, 0.0, 7.5, 1.4);
+  boothRim.position.set(0.0, 2.35, BOOTH_Z - 1.15);
+  root.add(boothRim);
 
-  /* ----- 挂衣杆 + 实例化服装 ----- */
-  const rails = [
-    // [x0,z0, x1,z1, nx,nz, y]  (n = 朝向走道的单位法线)
-    { a: [-3.12, -2.6], b: [-3.12, 0.55], n: [1, 0], y: 1.74 },
-    { a: [-3.0, -2.92], b: [-1.3, -2.92], n: [0, 1], y: 1.74 },
-    { a: [1.3, -2.92], b: [3.0, -2.92], n: [0, 1], y: 1.74 },
-    { a: [3.12, -2.6], b: [3.12, -1.0], n: [-1, 0], y: 1.74 },
-  ];
-  const kinds = ['tee', 'long', 'dress', 'pants', 'tee', 'long'];
-  const buckets = { tee: [], long: [], dress: [], pants: [] };
-  const hangerMats = [];
+  /* ----- 写实 3D 精品衣架与立体悬挂服饰 (assets/boutique_rack.glb) ----- */
   const rand = rng(23);
   const dummy = new THREE.Object3D();
-  const ANGLE = 62 * Math.PI / 180;
-
-  for (const rl of rails) {
-    const dx = rl.b[0] - rl.a[0], dz = rl.b[1] - rl.a[1];
-    const len = Math.hypot(dx, dz);
-    const rx = dx / len, rz = dz / len;
-    // 杆
-    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, len, 10), shared.chrome);
-    rod.position.set((rl.a[0] + rl.b[0]) / 2, rl.y + 0.02, (rl.a[1] + rl.b[1]) / 2);
-    rod.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(rx, 0, rz));
-    root.add(rod);
-    // 支架
-    for (const t of [0.04, 0.5, 0.96]) {
-      const bx = rl.a[0] + dx * t, bz = rl.a[1] + dz * t;
-      const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.26, 8), shared.chrome);
-      arm.position.set(bx - rl.n[0] * 0.13, rl.y + 0.02, bz - rl.n[1] * 0.13);
-      arm.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(rl.n[0], 0, rl.n[1]));
-      root.add(arm);
-    }
-    // 衣服
-    const spacing = 0.19;
-    const count = Math.floor(len / spacing);
-    // 衣物局部 X 轴 = 法线*sin(a) + 杆向*cos(a)
-    const tx = rl.n[0] * Math.sin(ANGLE) + rx * Math.cos(ANGLE);
-    const tz = rl.n[1] * Math.sin(ANGLE) + rz * Math.cos(ANGLE);
-    const phi = Math.atan2(-tz, tx);
-    for (let i = 0; i < count; i++) {
-      const t = (i + 0.5) / count;
-      const kind = kinds[Math.floor(rand() * kinds.length)];
-      buckets[kind].push({
-        x: rl.a[0] + dx * t, y: rl.y - 0.02, z: rl.a[1] + dz * t,
-        phi: phi + (rand() - 0.5) * 0.12,
-        s: 0.84 + rand() * 0.16,
-        c: PALETTE[Math.floor(rand() * PALETTE.length)],
-      });
-    }
-  }
   const tmpC = new THREE.Color();
-  const garmentMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, envMapIntensity: 0.3 });
-  let hangerCount = 0;
-  for (const k of Object.keys(buckets)) hangerCount += buckets[k].length;
-  const hangerGeo = new THREE.BoxGeometry(0.34, 0.012, 0.012);
-  const hangers = new THREE.InstancedMesh(hangerGeo, shared.chrome, hangerCount);
-  let hi = 0;
-  for (const k of Object.keys(buckets)) {
-    const arr = buckets[k];
-    if (!arr.length) continue;
-    const im = new THREE.InstancedMesh(garmentGeom(k), garmentMat, arr.length);
-    im.frustumCulled = false;
-    arr.forEach((g, i) => {
-      dummy.position.set(g.x, g.y - 0.015, g.z);
-      dummy.rotation.set(0, g.phi, 0);
-      dummy.scale.setScalar(g.s);
-      dummy.updateMatrix();
-      im.setMatrixAt(i, dummy.matrix);
-      im.setColorAt(i, tmpC.setHex(g.c));
-      dummy.position.set(g.x, g.y, g.z);
-      dummy.scale.set(g.s, 1, 1);
-      dummy.updateMatrix();
-      hangers.setMatrixAt(hi++, dummy.matrix);
-    });
-    im.instanceColor.needsUpdate = true;
-    root.add(im);
+  const garmentMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, envMapIntensity: 0.35 });
+
+  if (gltfLoader) {
+    gltfLoader.loadAsync('./assets/boutique_rack.glb?v=16').then((gltf) => {
+      const proto = gltf.scene;
+      proto.traverse((o) => {
+        if (o.isMesh) {
+          o.castShadow = true;
+          o.receiveShadow = true;
+          const mats = Array.isArray(o.material) ? o.material : [o.material];
+          for (const m of mats) {
+            if (m) m.envMapIntensity = 0.65;
+          }
+        }
+      });
+      // 4 组真实 3D 挂衣架（左墙×2 + 后墙两侧×2），共 40 件立体悬挂服饰
+      const rackPlacements = [
+        { x: -3.04, z: -1.85, ry: 0, sx: 0.92, sz: 0.92 },
+        { x: -3.04, z: -0.05, ry: Math.PI, sx: 0.92, sz: 0.92 },
+        { x: -2.05, z: -2.68, ry: Math.PI * 0.5, sx: 0.92, sz: 0.92 },
+        { x:  2.05, z: -2.68, ry: -Math.PI * 0.5, sx: 0.92, sz: 0.92 },
+      ];
+      for (const rp of rackPlacements) {
+        const clone = proto.clone(true);
+        clone.position.set(rp.x, 0.0, rp.z);
+        clone.rotation.y = rp.ry;
+        clone.scale.set(rp.sx, 1.0, rp.sz);
+        root.add(clone);
+      }
+    }).catch((e) => console.warn('Boutique rack GLB err:', e));
   }
-  hangers.frustumCulled = false;
-  root.add(hangers);
 
   /* ----- 折叠衣物堆 (实例化) ----- */
   const stackPlaces = [];
@@ -348,13 +310,9 @@ export function createClothingStore({ position, rotationY = 0, onDoorOpen = null
       stackPlaces.push({ x: cx + nx * step * i, z: cz + nz * step * i, y, h, w, d: dd });
     }
   };
-  // 左墙下层搁板
-  box(0.38, 0.04, 3.2, shared.wood, -3.3, 0.42, -1.05);
-  box(0.38, 0.1, 3.2, shared.darkWood, -3.3, 0.05, -1.05);
-  addStacks(-3.28, -2.5, 0, 1, 0.42, 0.44, 7);
-  // 左墙高位搁板
-  box(0.34, 0.04, 3.2, shared.wood, -3.31, 2.38, -1.0);
-  addStacks(-3.3, -2.5, 0, 1, 0.42, 2.4, 7);
+  // 左墙高位搁板（悬于 3D 独立挂衣架上方，避免穿模）
+  box(0.36, 0.04, 3.4, shared.wood, -3.30, 2.08, -0.95);
+  addStacks(-3.28, -2.4, 0, 1, 0.46, 2.10, 7);
   // 圆桌陈列
   for (const [tx, tz] of [[-1.55, 0.6], [1.55, 0.7]]) {
     const top = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, 0.05, 28), shared.darkWood);
@@ -630,7 +588,7 @@ export function createClothingStore({ position, rotationY = 0, onDoorOpen = null
     const doorDist = Math.hypot(worldPos.x - _wp.x, worldPos.z - _wp.z);
     const inside = Math.abs(_lp.x) < W / 2 && Math.abs(_lp.z) < D / 2;
     const boothDist = Math.hypot(_lp.x, _lp.z - (BOOTH_Z + 0.75));
-    return { doorDist, inside, boothDist, nearBooth: inside && boothDist < 1.35 && !dressing };
+    return { doorDist, inside, boothDist, nearBooth: inside && boothDist < 1.85 && !dressing };
   }
 
   function update(dt, elapsed, playerPos) {
@@ -642,7 +600,9 @@ export function createClothingStore({ position, rotationY = 0, onDoorOpen = null
       doorWasNear = false;
     }
     boothGlow += ((dressing ? 1 : 0) - boothGlow) * Math.min(1, dt * 5);
-    boothLight.intensity = boothGlow * 5.5;
+    boothKey.intensity = boothGlow * 8.5;
+    boothFill.intensity = boothGlow * 5.5;
+    boothRim.intensity = boothGlow * 4.5;
     ring.material.emissiveIntensity = 2.2;
     return st;
   }
