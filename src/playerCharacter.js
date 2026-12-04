@@ -64,6 +64,118 @@ function buildHandProp(propType) {
   return g;
 }
 
+
+/* =========================================================
+ *  换装目录 (服装店试衣间使用)
+ *  hex = null 表示原始外观 (保留原贴图与颜色)
+ * ========================================================= */
+const OUTFIT_CATALOG = {
+  female: {
+    slots: [
+      { id: 'top', name: '上衣', options: [
+        { id: 'white', name: '经典白', hex: null }, { id: 'cream', name: '奶油米', hex: 0xf0e0c4 },
+        { id: 'sky', name: '天空蓝', hex: 0x9cc3e6 }, { id: 'pink', name: '樱花粉', hex: 0xf0b8c6 },
+        { id: 'mint', name: '薄荷绿', hex: 0xa9d8c0 }, { id: 'black', name: '墨黑', hex: 0x24252b },
+        { id: 'wine', name: '酒红', hex: 0x8a2a40 }] },
+      { id: 'bottom', name: '短裙', options: [
+        { id: 'black', name: '经典黑', hex: null }, { id: 'navy', name: '藏青', hex: 0x1d2c4d },
+        { id: 'grey', name: '烟灰', hex: 0x6b6f76 }, { id: 'khaki', name: '卡其', hex: 0xb59e7a },
+        { id: 'wine', name: '酒红', hex: 0x6b1d2e }, { id: 'ivory', name: '象牙白', hex: 0xe8dfcf }] },
+      { id: 'hose', name: '丝袜', options: [
+        { id: 'black', name: '黑丝', hex: null }, { id: 'grey', name: '灰丝', hex: 0x4d4e55 },
+        { id: 'nude', name: '肤色', hex: 0xcf9f86 }, { id: 'white', name: '白丝', hex: 0xe9e6e1 }] },
+      { id: 'shoes', name: '高跟鞋', options: [
+        { id: 'black', name: '漆黑', hex: null }, { id: 'red', name: '正红', hex: 0xb3122a },
+        { id: 'nude', name: '裸色', hex: 0xd8b8a0 }, { id: 'white', name: '纯白', hex: 0xeeeeee },
+        { id: 'navy', name: '藏青', hex: 0x1d2c4d }] },
+    ],
+    looks: [
+      { id: 'ol', name: '经典 OL', sel: { top: 'white', bottom: 'black', hose: 'black', shoes: 'black' } },
+      { id: 'sakura', name: '樱花约会', sel: { top: 'pink', bottom: 'ivory', hose: 'nude', shoes: 'nude' } },
+      { id: 'cool', name: '知性蓝调', sel: { top: 'sky', bottom: 'navy', hose: 'black', shoes: 'navy' } },
+      { id: 'night', name: '夜色酒红', sel: { top: 'black', bottom: 'wine', hose: 'grey', shoes: 'red' } },
+      { id: 'spring', name: '春日通勤', sel: { top: 'mint', bottom: 'khaki', hose: 'nude', shoes: 'white' } },
+    ],
+  },
+  male: {
+    slots: [
+      { id: 'top', name: '毛衣', options: [
+        { id: 'navy', name: '藏青', hex: null }, { id: 'black', name: '墨黑', hex: 0x17181c },
+        { id: 'grey', name: '麻灰', hex: 0x8b8f96 }, { id: 'oat', name: '燕麦', hex: 0xd8cdb4 },
+        { id: 'wine', name: '酒红', hex: 0x6b1f2c }, { id: 'olive', name: '橄榄', hex: 0x59633f },
+        { id: 'white', name: '米白', hex: 0xece9e0 }] },
+      { id: 'inner', name: '内搭衬衫', options: [
+        { id: 'blue', name: '浅蓝', hex: null }, { id: 'white', name: '白色', hex: 0xf2f0ea },
+        { id: 'pink', name: '淡粉', hex: 0xf0cdd2 }, { id: 'black', name: '黑色', hex: 0x1c1d21 }] },
+      { id: 'bottom', name: '长裤', options: [
+        { id: 'dark', name: '深色', hex: null }, { id: 'khaki', name: '卡其', hex: 0xb09d7c },
+        { id: 'denim', name: '牛仔蓝', hex: 0x3d5d8a }, { id: 'grey', name: '灰色', hex: 0x70747b },
+        { id: 'cream', name: '米白', hex: 0xe6dfd0 }] },
+      { id: 'shoes', name: '鞋子', options: [
+        { id: 'default', name: '默认', hex: null }, { id: 'white', name: '小白鞋', hex: 0xf2f2f0 },
+        { id: 'black', name: '黑色', hex: 0x18181b }, { id: 'red', name: '红色', hex: 0xb3122a },
+        { id: 'brown', name: '棕色', hex: 0x6d4529 }] },
+    ],
+    looks: [
+      { id: 'default', name: '深蓝学院', sel: { top: 'navy', inner: 'blue', bottom: 'dark', shoes: 'default' } },
+      { id: 'street', name: '街头黑', sel: { top: 'black', inner: 'white', bottom: 'grey', shoes: 'white' } },
+      { id: 'warm', name: '秋日暖调', sel: { top: 'oat', inner: 'white', bottom: 'khaki', shoes: 'brown' } },
+      { id: 'forest', name: '森系橄榄', sel: { top: 'olive', inner: 'blue', bottom: 'cream', shoes: 'white' } },
+      { id: 'date', name: '约会酒红', sel: { top: 'wine', inner: 'pink', bottom: 'denim', shoes: 'black' } },
+    ],
+  },
+};
+
+function defaultSelection(gender) {
+  const sel = {};
+  for (const sl of OUTFIT_CATALOG[gender].slots) sel[sl.id] = sl.options[0].id;
+  return sel;
+}
+
+/* 收集每个换装槽位的材质目标 (男性：克隆共享材质，避免互相染色) */
+function collectOutfitTargets(model, isFemale) {
+  const t = { top: [], bottom: [], shoes: [], hose: [], inner: [] };
+  model.traverse((o) => {
+    if (!o.isMesh) return;
+    const nm = (o.name || '');
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    if (isFemale) {
+      mats.forEach((m) => {
+        const mn = (m?.name || '');
+        if (mn === 'OL_WhiteShirt') t.top.push(m);
+        else if (mn === 'OL_BlackSkirt') t.bottom.push(m);
+        else if (mn === 'OL_Stockings') t.hose.push(m);
+        else if (mn === 'OL_PatentHeels') t.shoes.push(m);
+      });
+    } else {
+      // glb 节点名为 Object_N (Object_8 裤子 / 9 毛衣 / 11 领口衬衫 / 15 鞋)，同时兼容含语义名称的版本
+      const BY_NODE = { Object_8: 'bottom', Object_9: 'top', Object_11: 'inner', Object_15: 'shoes' };
+      const slot = BY_NODE[nm] || (/Sweater/i.test(nm) ? 'top' : /Collar/i.test(nm) ? 'inner' : /Pants/i.test(nm) ? 'bottom' : /Shoes/i.test(nm) ? 'shoes' : null);
+      if (!slot) return;
+      const next = mats.map((m) => (m ? m.clone() : m));
+      o.material = Array.isArray(o.material) ? next : next[0];
+      next.forEach((m) => { if (m) t[slot].push(m); });
+    }
+  });
+  for (const k of Object.keys(t)) {
+    t[k] = t[k].map((m) => ({ m, color: m.color.clone(), map: m.map || null }));
+  }
+  return t;
+}
+
+function paintTargets(targets, hex, keepMap) {
+  for (const it of targets) {
+    const m = it.m;
+    if (hex === null) {
+      m.color.copy(it.color);
+      if (m.map !== it.map) { m.map = it.map; m.needsUpdate = true; }
+    } else {
+      m.color.setHex(hex);
+      if (!keepMap && m.map) { m.map = null; m.needsUpdate = true; }
+    }
+  }
+}
+
 function prepAvatarScene(gltf, isFemale) {
   const model = gltf.scene;
 
@@ -138,7 +250,8 @@ function prepAvatarScene(gltf, isFemale) {
     walkAction.play();
   }
 
-  return { model, mixer, idleAction, walkAction, isFemale };
+  const outfitTargets = collectOutfitTargets(model, isFemale);
+  return { model, mixer, idleAction, walkAction, isFemale, outfitTargets };
 }
 
 export function createProtagonist(initialGender = 'female', gltfLoader = null) {
@@ -154,6 +267,7 @@ export function createProtagonist(initialGender = 'female', gltfLoader = null) {
   let propType = null;
   let facingYaw = Math.PI;
   let walkCycle = 0;
+  const outfitSel = { male: defaultSelection('male'), female: defaultSelection('female') };
   let speedBlend = 0;
   root.rotation.y = facingYaw;
 
@@ -169,6 +283,7 @@ export function createProtagonist(initialGender = 'female', gltfLoader = null) {
     try {
       const gltf = await gltfLoader.loadAsync(url);
       avatars[which] = prepAvatarScene(gltf, which === 'female');
+      applyOutfit(which);
       root.add(avatars[which].model);
       syncVisibility();
     } catch (e) {
@@ -180,6 +295,31 @@ export function createProtagonist(initialGender = 'female', gltfLoader = null) {
 
   // Lazy-load ONLY the active gender on boot to preserve iOS Safari GPU VRAM budget
   if (gltfLoader) ensureGenderLoaded(gender);
+
+  function applyOutfit(which) {
+    const av = avatars[which];
+    if (!av) return;
+    const cat = OUTFIT_CATALOG[which];
+    for (const sl of cat.slots) {
+      const opt = sl.options.find((o) => o.id === outfitSel[which][sl.id]) || sl.options[0];
+      // 女上衣保留布料贴图 (仅染色)；其余槽位直接换为纯色
+      paintTargets(av.outfitTargets[sl.id] || [], opt.hex, which === 'female' && sl.id === 'top');
+    }
+  }
+
+  function setOutfitPart(slot, optId) {
+    const sl = OUTFIT_CATALOG[gender].slots.find((x) => x.id === slot);
+    if (!sl || !sl.options.some((o) => o.id === optId)) return;
+    outfitSel[gender][slot] = optId;
+    applyOutfit(gender);
+  }
+
+  function applyLook(lookId) {
+    const look = OUTFIT_CATALOG[gender].looks.find((l) => l.id === lookId);
+    if (!look) return;
+    Object.assign(outfitSel[gender], look.sel);
+    applyOutfit(gender);
+  }
 
   function setGender(next) {
     gender = next === 'male' ? 'male' : 'female';
@@ -239,6 +379,10 @@ export function createProtagonist(initialGender = 'female', gltfLoader = null) {
     getGender: () => gender,
     equipItem,
     getEquipped: () => propType,
+    getOutfitCatalog: () => OUTFIT_CATALOG[gender],
+    getOutfitSelection: () => ({ ...outfitSel[gender] }),
+    setOutfitPart,
+    applyLook,
     setFacingYaw: (yaw) => { facingYaw = yaw; root.rotation.y = yaw; },
     getFacingYaw: () => facingYaw,
     update,

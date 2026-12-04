@@ -43,6 +43,7 @@
       <button class="dock-btn active" data-cam="overview">全景鸟瞰</button>
       <button class="dock-btn" data-cam="shotengai">南口商店街</button>
       <button class="dock-btn" data-cam="konbini">🏪 便利店</button>
+      <button class="dock-btn" data-cam="boutique">👗 服装店</button>
       <button class="dock-btn" data-cam="viaduct">高架铁道</button>
       <button class="dock-btn" data-cam="alley">路地裏</button>
     </div>
@@ -173,7 +174,7 @@
   <!-- Floating Clerk Interaction Prompt -->
   <button id="interact-prompt" class="interact-prompt hidden" type="button">
     <span class="interact-badge">E</span>
-    <span>💬 与便利店店员对话 · 购买商品</span>
+    <span id="interact-label">💬 与便利店店员对话 · 购买商品</span>
   </button>
 
   <!-- Japanese Konbini Clerk Shopping Modal -->
@@ -206,9 +207,47 @@
     </div>
   </div>
 
+  <!-- 转场黑幕 -->
+  <div id="fade" class="fade"></div>
+
+  <!-- 试衣间 · 换装模式 UI -->
+  <div id="dress-ui" class="dress-ui hidden">
+    <div class="dress-top">
+      <div class="dress-title">🪞 试衣间 <small>FURUGI</small></div>
+      <div class="dress-gender" id="dress-gender">
+        <button data-g="female" class="active">👩</button>
+        <button data-g="male">👨</button>
+      </div>
+      <button id="btn-dress-exit" class="pill accent">走出试衣间</button>
+    </div>
+
+    <div class="dress-side">
+      <button data-dzoom="in" aria-label="放大">＋</button>
+      <button data-dzoom="out" aria-label="缩小">－</button>
+      <button id="btn-dress-auto" aria-label="自动旋转">⟳</button>
+    </div>
+
+    <div class="dress-views">
+      <button data-dview="front">正面</button>
+      <button data-dview="side">侧面</button>
+      <button data-dview="back">背面</button>
+      <span class="sep"></span>
+      <button data-dview="full">全身</button>
+      <button data-dview="upper">上身</button>
+      <button data-dview="head">头部</button>
+      <button data-dview="feet">鞋</button>
+    </div>
+
+    <div id="dress-sheet" class="dress-sheet">
+      <button id="btn-dress-fold" class="dress-fold" aria-label="收起/展开">⌄</button>
+      <div class="dress-tabs" id="dress-tabs"></div>
+      <div class="dress-options" id="dress-options"></div>
+    </div>
+  </div>
+
   <!-- Toast status -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script type="module" src="src/main.js?v=14"></script>
+  <script type="module" src="src/main.js?v=15"></script>
 </body>
 </html>

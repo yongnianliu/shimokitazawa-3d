@@ -19,8 +19,9 @@ import { buildCityScene } from './cityBuilder.js';
 import { fetchLiveOSM } from './osmLoader.js';
 import { createHDRPipeline, createPlanarReflector } from './postFx.js';
 import { WEATHER_PRESETS, createWeatherFX, sampleTOD } from './todWeather.js';
-import { createProtagonist } from './playerCharacter.js?v=14';
+import { createProtagonist } from './playerCharacter.js?v=15';
 import { KONBINI_ITEMS, createKonbiniStore } from './konbiniStore.js?v=13';
+import { createClothingStore } from './clothingStore.js?v=1';
 
 /* =========================================================
  *  下北沢・雨后黄昏 3D (v4.1 Web 标杆 + Mac mini M4 GLB 预览桥接)
@@ -70,6 +71,16 @@ const ui = {
   drawerWallet: $('drawer-wallet'),
   btnGotoKonbini: $('btn-goto-konbini'),
   interactPrompt: $('interact-prompt'),
+  promptLabel: $('interact-label'),
+  dressUI: $('dress-ui'),
+  dressSheet: $('dress-sheet'),
+  dressTabs: $('dress-tabs'),
+  dressOptions: $('dress-options'),
+  dressGender: $('dress-gender'),
+  btnDressExit: $('btn-dress-exit'),
+  btnDressAuto: $('btn-dress-auto'),
+  btnDressFold: $('btn-dress-fold'),
+  fade: $('fade'),
   shopModal: $('shop-modal'),
   shopWallet: $('shop-wallet'),
   btnCloseShop: $('btn-close-shop'),
@@ -134,6 +145,11 @@ let camView = 'third'; // 'third' (default third-person) | 'first'
 let shopOpen = false;
 let nearClerkFlag = false;
 let insideKonbiniFlag = false;
+let boutiqueStore = null;
+let insideBoutiqueFlag = false;
+let nearBoothFlag = false;
+let promptMode = null; // 'clerk' | 'fitting' | null
+const dress = { active: false, tween: null, saved: null, auto: false, tab: 'looks' };
 let walletYen = 2500;
 const playerInventory = []; // [{ item, qty }]
 
@@ -152,6 +168,22 @@ function mountKonbini(pos, rotY) {
     },
   });
   scene.add(konbiniStore.root);
+}
+
+function mountBoutique(pos, rotY) {
+  if (boutiqueStore) {
+    scene.remove(boutiqueStore.root);
+    boutiqueStore = null;
+  }
+  boutiqueStore = createClothingStore({
+    position: pos,
+    rotationY: rotY,
+    onDoorOpen: () => {
+      ambientAudio.playKonbiniChime();
+      showToast('👗 いらっしゃいませ！FURUGI 古着店 · 走近试衣间可换装', 2600);
+    },
+  });
+  scene.add(boutiqueStore.root);
 }
 
 const hemiLight = new THREE.HemisphereLight(currentMood.hemiSky, currentMood.hemiGround, currentMood.hemiIntensity);
@@ -524,14 +556,14 @@ function snapCameraToProtagonist(instant = true) {
 
   // Third-person over-the-shoulder follow camera (auto pulls in cleanly inside Konbini or narrow alley!)
   const inAlley = Boolean(customGlbRoot) && p.z < 8.15;
-  const dist = insideKonbiniFlag ? 1.72 : (inAlley ? 2.05 : (customGlbRoot ? 2.45 : 3.5));
-  const shoulder = insideKonbiniFlag ? 0.12 : (inAlley ? 0.14 : 0.26);
+  const dist = (insideKonbiniFlag || insideBoutiqueFlag) ? 1.72 : (inAlley ? 2.05 : (customGlbRoot ? 2.45 : 3.5));
+  const shoulder = (insideKonbiniFlag || insideBoutiqueFlag) ? 0.12 : (inAlley ? 0.14 : 0.26);
   const cosP = Math.cos(walkState.pitch);
   const sinP = Math.sin(walkState.pitch);
 
   const desired = new THREE.Vector3(
     p.x - fwdX * dist * cosP + rightX * shoulder,
-    THREE.MathUtils.clamp(p.y + 1.50 - sinP * dist, p.y + 0.55, insideKonbiniFlag ? p.y + 2.85 : p.y + 5.5),
+    THREE.MathUtils.clamp(p.y + 1.50 - sinP * dist, p.y + 0.55, (insideKonbiniFlag || insideBoutiqueFlag) ? p.y + 2.85 : p.y + 5.5),
     p.z - fwdZ * dist * cosP + rightZ * shoulder,
   );
 
@@ -543,6 +575,13 @@ function snapCameraToProtagonist(instant = true) {
     loc.z = THREE.MathUtils.clamp(loc.z, -2.35, 2.45);
     loc.y = THREE.MathUtils.clamp(loc.y, 0.72, 2.92);
     desired.copy(loc).applyMatrix4(konbiniStore.root.matrixWorld);
+  } else if (insideBoutiqueFlag && boutiqueStore) {
+    const inv = boutiqueStore.root.matrixWorld.clone().invert();
+    const loc = desired.clone().applyMatrix4(inv);
+    loc.x = THREE.MathUtils.clamp(loc.x, -3.2, 3.2);
+    loc.z = THREE.MathUtils.clamp(loc.z, -2.8, 2.9);
+    loc.y = THREE.MathUtils.clamp(loc.y, 0.72, 2.8);
+    desired.copy(loc).applyMatrix4(boutiqueStore.root.matrixWorld);
   } else if (inAlley) {
     desired.x = THREE.MathUtils.clamp(desired.x, -0.92, 0.92);
   }
@@ -612,6 +651,25 @@ function goToPreset(name, instant = false) {
     return;
   }
 
+  if (name === 'boutique' && boutiqueStore) {
+    camTween = null;
+    const { pos, look } = boutiqueStore.getEntrancePose();
+    protagonist.root.position.set(pos.x, getGroundY(), pos.z);
+    const dx = look.x - pos.x;
+    const dz = look.z - pos.z;
+    walkState.yaw = Math.atan2(-dx, -dz);
+    walkState.pitch = -0.05;
+    protagonist.setFacingYaw(Math.atan2(dx, dz));
+    camera.fov = 54;
+    camera.updateProjectionMatrix();
+    insideKonbiniFlag = false;
+    insideBoutiqueFlag = false;
+    setNavMode('walk', true);
+    snapCameraToProtagonist(true);
+    showToast('👗 走进 FURUGI 古着店，靠近试衣间可进入换装模式', 3200);
+    return;
+  }
+
   const presets = customGlbRoot ? GLB_CAM_PRESETS : CAM_PRESETS;
   const p = presets[name];
   if (!p) return;
@@ -663,8 +721,12 @@ function goToPreset(name, instant = false) {
 /* ---------- Walk Input ---------- */
 window.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
-  if (k === 'e' && nearClerkFlag && !shopOpen && navMode === 'walk') {
-    openShopModal();
+  if (k === 'e' && !shopOpen && navMode === 'walk' && !dress.active) {
+    if (promptMode === 'fitting') { enterDressMode(); return; }
+    if (promptMode === 'clerk') { openShopModal(); return; }
+  }
+  if (k === 'escape' && dress.active) {
+    exitDressMode();
     return;
   }
   if (k === 'escape' && shopOpen) {
@@ -822,7 +884,10 @@ function closeShopModal() {
   ui.shopModal.classList.add('hidden');
 }
 
-ui.interactPrompt.addEventListener('click', openShopModal);
+ui.interactPrompt.addEventListener('click', () => {
+  if (promptMode === 'fitting') enterDressMode();
+  else openShopModal();
+});
 ui.btnCloseShop.addEventListener('click', closeShopModal);
 ui.shopModal.addEventListener('click', (e) => {
   if (e.target === ui.shopModal) closeShopModal();
@@ -856,6 +921,267 @@ ui.invChips.addEventListener('click', (e) => {
   const nextProp = protagonist.getEquipped() === btn.dataset.equip ? null : btn.dataset.equip;
   protagonist.equipItem(nextProp);
   renderShopUI();
+});
+
+
+/* ---------- 试衣间 · 换装模式 ---------- */
+const DEFAULT_PREVIEW = {
+  female: { top: 0xf4f4f2, bottom: 0x1a1b20, hose: 0x26262b, shoes: 0x1a1a1e },
+  male: { top: 0x1f2b45, inner: 0xa9c4e0, bottom: 0x23252b, shoes: 0x3a3a3e },
+};
+const hex6 = (h) => '#' + h.toString(16).padStart(6, '0');
+
+function withFade(fn) {
+  ui.fade.classList.add('on');
+  setTimeout(() => {
+    fn();
+    setTimeout(() => ui.fade.classList.remove('on'), 60);
+  }, 280);
+}
+
+function refreshInteractPrompt() {
+  let mode = null;
+  if (!shopOpen && !dress.active) {
+    if (nearBoothFlag) mode = 'fitting';
+    else if (nearClerkFlag) mode = 'clerk';
+  }
+  if (mode !== promptMode) {
+    promptMode = mode;
+    if (mode === 'fitting') ui.promptLabel.textContent = '👗 进入试衣间 · 更换服装';
+    else if (mode === 'clerk') ui.promptLabel.textContent = '💬 与便利店店员对话 · 购买商品';
+  }
+  ui.interactPrompt.classList.toggle('hidden', !mode);
+}
+
+function dressHeightScale() { return protagonist.getGender() === 'male' ? 1.08 : 1.0; }
+
+function dressViewPreset(name) {
+  const k = dressHeightScale();
+  return {
+    full: { dist: 3.8 * k, ty: 0.64 * k },
+    upper: { dist: 1.4 * k, ty: 1.26 * k },
+    head: { dist: 0.95 * k, ty: 1.52 * k },
+    feet: { dist: 1.15 * k, ty: 0.28 * k },
+  }[name];
+}
+
+function startDressTween(to) {
+  const t = controls.target;
+  const off = (dress.virtualCam || camera.position).clone().sub(t);
+  const dist = off.length();
+  const from = { az: Math.atan2(off.x, off.z), dist, ty: t.y, el: Math.asin(THREE.MathUtils.clamp(off.y / dist, -1, 1)) };
+  dress.tween = { t0: performance.now(), dur: 520, from, to: { ...from, ...to } };
+}
+
+function stepDressCamera() {
+  const tw = dress.tween;
+  if (!tw) return;
+  const k = Math.min(1, (performance.now() - tw.t0) / tw.dur);
+  const e = k * k * (3 - 2 * k);
+  let da = tw.to.az - tw.from.az;
+  da = ((da + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+  const az = tw.from.az + da * e;
+  const dist = THREE.MathUtils.lerp(tw.from.dist, tw.to.dist, e);
+  const el = THREE.MathUtils.clamp(THREE.MathUtils.lerp(tw.from.el, tw.to.el, e), -0.05, 0.5);
+  const ty = THREE.MathUtils.lerp(tw.from.ty, tw.to.ty, e);
+  const c = controls.target;
+  c.y = ty;
+  camera.position.set(c.x + Math.sin(az) * Math.cos(el) * dist, c.y + Math.sin(el) * dist, c.z + Math.cos(az) * Math.cos(el) * dist);
+  if (k >= 1) dress.tween = null;
+}
+
+function renderDressUI() {
+  const cat = protagonist.getOutfitCatalog();
+  const sel = protagonist.getOutfitSelection();
+  const g = protagonist.getGender();
+
+  for (const b of ui.dressGender.querySelectorAll('[data-g]')) b.classList.toggle('active', b.dataset.g === g);
+
+  ui.dressTabs.innerHTML = '';
+  const tabs = [{ id: 'looks', name: '整套搭配' }, ...cat.slots.map((s) => ({ id: s.id, name: s.name }))];
+  if (!tabs.some((t) => t.id === dress.tab)) dress.tab = 'looks';
+  for (const t of tabs) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'dress-tab' + (t.id === dress.tab ? ' active' : '');
+    b.dataset.tab = t.id;
+    b.textContent = t.name;
+    ui.dressTabs.appendChild(b);
+  }
+
+  ui.dressOptions.innerHTML = '';
+  if (dress.tab === 'looks') {
+    for (const look of cat.looks) {
+      const active = cat.slots.every((s) => sel[s.id] === look.sel[s.id]);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'look-chip' + (active ? ' active' : '');
+      b.dataset.look = look.id;
+      const dots = cat.slots.map((s) => {
+        const o = s.options.find((x) => x.id === look.sel[s.id]);
+        const col = o && o.hex !== null ? o.hex : DEFAULT_PREVIEW[g][s.id];
+        return `<i style="background:${hex6(col)}"></i>`;
+      }).join('');
+      b.innerHTML = `<span class="look-dots">${dots}</span><span>${look.name}</span>`;
+      ui.dressOptions.appendChild(b);
+    }
+  } else {
+    const slot = cat.slots.find((s) => s.id === dress.tab);
+    for (const o of slot.options) {
+      const col = o.hex !== null ? o.hex : DEFAULT_PREVIEW[g][slot.id];
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'swatch' + (sel[slot.id] === o.id ? ' active' : '');
+      b.dataset.slot = slot.id;
+      b.dataset.opt = o.id;
+      b.innerHTML = `<i style="background:${hex6(col)}"></i><span>${o.name}</span>`;
+      ui.dressOptions.appendChild(b);
+    }
+  }
+}
+
+function enterDressMode() {
+  if (dress.active || !boutiqueStore || navMode !== 'walk') return;
+  promptMode = null;
+  ui.interactPrompt.classList.add('hidden');
+  walkState.keys.clear();
+  walkState.joyX = walkState.joyY = 0;
+  withFade(() => {
+    dress.saved = {
+      fov: camera.fov,
+      minD: controls.minDistance, maxD: controls.maxDistance,
+      minP: controls.minPolarAngle, maxP: controls.maxPolarAngle,
+      pan: controls.enablePan,
+    };
+    dress.active = true;
+    dress.tween = null;
+    dress.virtualCam = null;
+    dress.auto = false;
+    dress.tab = 'looks';
+    boutiqueStore.enterDress();
+
+    const stand = boutiqueStore.getBoothStandPos();
+    protagonist.root.position.set(stand.x, getGroundY(), stand.z);
+    const yaw = boutiqueStore.getBoothFacingYaw();
+    protagonist.setFacingYaw(yaw);
+
+    setNavMode('orbit', true);
+    protagonist.root.visible = true;
+    document.body.classList.add('dressing');
+    ui.dressUI.classList.remove('hidden');
+
+    controls.enablePan = false;
+    controls.enableDamping = true;
+    controls.minDistance = 0.8;
+    controls.maxDistance = 4.6;
+    controls.minPolarAngle = Math.PI / 2 - 0.55;
+    controls.maxPolarAngle = Math.PI / 2 + 0.05;
+    controls.autoRotate = false;
+    controls.autoRotateSpeed = 2.2;
+    ui.btnDressAuto.classList.remove('active');
+    ui.dressSheet.classList.remove('folded');
+
+    const v = dressViewPreset('full');
+    controls.target.set(stand.x, getGroundY() + v.ty, stand.z);
+    camera.fov = 38;
+    camera.updateProjectionMatrix();
+    camera.position.set(
+      stand.x + Math.sin(yaw) * v.dist * 0.985,
+      getGroundY() + v.ty + 0.22,
+      stand.z + Math.cos(yaw) * v.dist * 0.985,
+    );
+    camera.lookAt(controls.target);
+    renderDressUI();
+    showToast('🪞 试衣间：拖动旋转 · 双指/滚轮缩放 · 点击色块即时换装', 3600);
+  });
+}
+
+function exitDressMode() {
+  if (!dress.active) return;
+  withFade(() => {
+    const s = dress.saved;
+    dress.active = false;
+    dress.tween = null;
+    dress.virtualCam = null;
+    controls.autoRotate = false;
+    if (s) {
+      controls.minDistance = s.minD; controls.maxDistance = s.maxD;
+      controls.minPolarAngle = s.minP; controls.maxPolarAngle = s.maxP;
+      controls.enablePan = s.pan;
+      camera.fov = s.fov;
+      camera.updateProjectionMatrix();
+    }
+    boutiqueStore.exitDress();
+    const front = boutiqueStore.getBoothFrontPos();
+    protagonist.root.position.set(front.x, getGroundY(), front.z);
+    const yaw = boutiqueStore.getBoothFacingYaw();
+    protagonist.setFacingYaw(yaw);
+    walkState.yaw = yaw + Math.PI;
+    walkState.pitch = -0.04;
+    document.body.classList.remove('dressing');
+    ui.dressUI.classList.add('hidden');
+    insideBoutiqueFlag = true;
+    setNavMode('walk', true);
+    snapCameraToProtagonist(true);
+  });
+}
+
+ui.btnDressExit.addEventListener('click', exitDressMode);
+ui.btnDressFold.addEventListener('click', () => ui.dressSheet.classList.toggle('folded'));
+ui.btnDressAuto.addEventListener('click', () => {
+  dress.auto = !dress.auto;
+  controls.autoRotate = dress.auto;
+  ui.btnDressAuto.classList.toggle('active', dress.auto);
+});
+controls.addEventListener('start', () => {
+  if (dress.active && dress.auto) {
+    dress.auto = false;
+    controls.autoRotate = false;
+    ui.btnDressAuto.classList.remove('active');
+  }
+  if (dress.active) dress.tween = null;
+});
+ui.dressUI.addEventListener('click', (e) => {
+  const view = e.target.closest('[data-dview]');
+  if (view) {
+    const v = view.dataset.dview;
+    const yaw = boutiqueStore.getBoothFacingYaw();
+    if (v === 'front') startDressTween({ az: yaw });
+    else if (v === 'side') startDressTween({ az: yaw + Math.PI / 2 });
+    else if (v === 'back') startDressTween({ az: yaw + Math.PI });
+    else startDressTween({ ...dressViewPreset(v) });
+    return;
+  }
+  const zoom = e.target.closest('[data-dzoom]');
+  if (zoom) {
+    const off = (dress.virtualCam || camera.position).clone().sub(controls.target);
+    const d = THREE.MathUtils.clamp(off.length() * (zoom.dataset.dzoom === 'in' ? 0.78 : 1.28), controls.minDistance, controls.maxDistance);
+    startDressTween({ dist: d });
+    return;
+  }
+  const g = e.target.closest('[data-g]');
+  if (g) {
+    for (const b of ui.genderBar.querySelectorAll('[data-gender]')) b.classList.toggle('active', b.dataset.gender === g.dataset.g);
+    protagonist.setGender(g.dataset.g);
+    protagonist.root.visible = true;
+    const v = dressViewPreset('full');
+    startDressTween({ ...v });
+    renderDressUI();
+    return;
+  }
+  const tab = e.target.closest('[data-tab]');
+  if (tab) { dress.tab = tab.dataset.tab; renderDressUI(); return; }
+  const look = e.target.closest('[data-look]');
+  if (look) {
+    protagonist.applyLook(look.dataset.look);
+    renderDressUI();
+    return;
+  }
+  const sw = e.target.closest('[data-opt]');
+  if (sw) {
+    protagonist.setOutfitPart(sw.dataset.slot, sw.dataset.opt);
+    renderDressUI();
+  }
 });
 
 // Real-time 24h TOD Slider + Quick Period Chips + Auto-Cycle
@@ -1215,6 +1541,8 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
     // Mount Enterable GTA6-level Japanese Konbini right on the open South-East street corner of the Tokyo alley!
     // Alley ends at z=+8.02; Konbini spans x=[1.8..7.2], z=[8.6..14.4], automatic glass doors facing -X at x=+1.8, z=+11.5!
     mountKonbini(new THREE.Vector3(4.5, 0.052, 11.5), -Math.PI * 0.5);
+    // 对面 (西侧) 新增 FURUGI 古着店：X ∈ [-9.7, -3.5], Z ∈ [8.1, 15.1]，店门朝 +X (x = -3.5, z = 11.6)
+    mountBoutique(new THREE.Vector3(-6.6, 0.052, 11.6), Math.PI * 0.5);
 
     controls.minDistance = 2.0;
     applyMood(currentMoodKey);
@@ -1392,7 +1720,7 @@ function animate(now) {
         if (nz < 8.15) {
           nx = THREE.MathUtils.clamp(nx, -0.82, 0.82);
         } else {
-          nx = THREE.MathUtils.clamp(nx, -3.6, 7.05);
+          nx = THREE.MathUtils.clamp(nx, -9.5, 7.05);
         }
       } else {
         const resolved = resolveWalkCollision(nx, nz, 0.55);
@@ -1404,6 +1732,9 @@ function animate(now) {
       if (konbiniStore && ui.chkCollide.checked) {
         konbiniStore.resolveCollision(p, 0.34);
       }
+      if (boutiqueStore && ui.chkCollide.checked) {
+        boutiqueStore.resolveCollision(p, 0.34);
+      }
     }
 
     protagonist.update(dt, elapsed, moveSpeed, targetYaw);
@@ -1412,8 +1743,13 @@ function animate(now) {
       const kStatus = konbiniStore.update(dt, elapsed, protagonist.root.position);
       insideKonbiniFlag = kStatus.inside;
       nearClerkFlag = kStatus.nearClerk;
-      ui.interactPrompt.classList.toggle('hidden', !nearClerkFlag || shopOpen);
     }
+    if (boutiqueStore) {
+      const bStatus = boutiqueStore.update(dt, elapsed, protagonist.root.position);
+      insideBoutiqueFlag = bStatus.inside;
+      nearBoothFlag = bStatus.nearBooth;
+    }
+    refreshInteractPrompt();
 
     if (camView === 'first') {
       euler.set(walkState.pitch, walkState.yaw, 0, 'YXZ');
@@ -1428,13 +1764,31 @@ function animate(now) {
       konbiniStore.update(dt, elapsed, protagonist.root.position);
     }
     nearClerkFlag = false;
+    nearBoothFlag = false;
+    if (boutiqueStore) boutiqueStore.update(dt, elapsed, protagonist.root.position);
+    promptMode = null;
     ui.interactPrompt.classList.add('hidden');
+    if (dress.active && dress.virtualCam) camera.position.copy(dress.virtualCam);
+    if (dress.active) stepDressCamera();
     controls.update();
+    if (dress.active && boutiqueStore) {
+      // 轨道相机在“虚拟位置”自由旋转；渲染时夹在店内，并用加宽 FOV 保持人物取景大小
+      dress.virtualCam = (dress.virtualCam || new THREE.Vector3()).copy(camera.position);
+      const d0 = camera.position.distanceTo(controls.target);
+      boutiqueStore.clampCameraToInterior(camera.position);
+      const d1 = Math.max(0.5, camera.position.distanceTo(controls.target));
+      const wantFov = THREE.MathUtils.clamp((2 * Math.atan(Math.tan((38 * Math.PI / 180) / 2) * (d0 / d1)) * 180) / Math.PI, 38, 68);
+      if (Math.abs(camera.fov - wantFov) > 0.05) {
+        camera.fov += (wantFov - camera.fov) * 0.25;
+        camera.updateProjectionMatrix();
+      }
+      camera.lookAt(controls.target);
+    }
   }
 
   // Real-Time Planar Reflection Pass (skip inside Konbini to save iOS GPU memory & boost FPS!)
   const wetHideTargets = city ? [city.roadsGroup] : customGlbWetMeshes;
-  if (wetHideTargets.length > 0 && ui.chkWet.checked && !insideKonbiniFlag && camera.position.y < 65) {
+  if (wetHideTargets.length > 0 && ui.chkWet.checked && !insideKonbiniFlag && !insideBoutiqueFlag && !dress.active && camera.position.y < 65) {
     const ok = planarReflector.render(renderer, scene, camera, wetHideTargets, 0.42);
     libs.roadUniforms.uReflOn.value = ok ? 1.0 : 0.0;
   } else {
