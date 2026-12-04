@@ -42,6 +42,7 @@
     <div class="dock-row" id="camera-bar">
       <button class="dock-btn active" data-cam="overview">全景鸟瞰</button>
       <button class="dock-btn" data-cam="shotengai">南口商店街</button>
+      <button class="dock-btn" data-cam="konbini">🏪 便利店</button>
       <button class="dock-btn" data-cam="viaduct">高架铁道</button>
       <button class="dock-btn" data-cam="alley">路地裏</button>
     </div>
@@ -63,9 +64,25 @@
   <!-- Collapsible settings & OSM data drawer -->
   <aside id="drawer" class="drawer hidden" aria-label="管线与数据设置">
     <div class="drawer-head">
-      <h2>时间、天气与渲染管线</h2>
+      <h2>主角、时间、天气与管线</h2>
       <button id="btn-close-drawer" class="icon-btn" aria-label="关闭">✕</button>
     </div>
+
+    <section class="group">
+      <h3>主角与视角（第三人称漫游）</h3>
+      <div class="preset-grid" id="gender-bar">
+        <button class="preset-btn active" data-gender="female">👩 东京女主</button>
+        <button class="preset-btn" data-gender="male">👨 东京男主</button>
+      </div>
+      <div class="preset-grid" id="view-bar" style="margin-top:7px;">
+        <button class="preset-btn active" data-view="third">第三人称视角</button>
+        <button class="preset-btn" data-view="first">第一人称视角</button>
+      </div>
+      <div class="wallet-bar">
+        <span>随身零钱：<strong id="drawer-wallet" class="mono-val">¥2,500</strong></span>
+        <button id="btn-goto-konbini" class="mini-pill">直达便利店 →</button>
+      </div>
+    </section>
 
     <section class="group">
       <h3>时间 TOD（24h 实时调节）</h3>
@@ -152,6 +169,42 @@
       </div>
     </section>
   </aside>
+
+  <!-- Floating Clerk Interaction Prompt -->
+  <button id="interact-prompt" class="interact-prompt hidden" type="button">
+    <span class="interact-badge">E</span>
+    <span>💬 与便利店店员对话 · 购买商品</span>
+  </button>
+
+  <!-- Japanese Konbini Clerk Shopping Modal -->
+  <div id="shop-modal" class="shop-modal hidden" role="dialog" aria-modal="true" aria-label="下北沢マート便利店">
+    <div class="shop-card">
+      <div class="shop-head">
+        <div>
+          <h2>🏪 下北沢マート 24H</h2>
+          <p class="shop-sub">店员 · 佐藤さん（レジ 1）</p>
+        </div>
+        <div class="shop-wallet-wrap">
+          <span class="shop-wallet" id="shop-wallet">¥2,500</span>
+          <button id="btn-close-shop" class="icon-btn" aria-label="离开柜台">✕</button>
+        </div>
+      </div>
+
+      <div class="clerk-bubble" id="clerk-dialogue">
+        「いらっしゃいませ！欢迎光临下北泽便利店，想买点什么吗？」
+      </div>
+
+      <div class="shop-grid" id="shop-grid"></div>
+
+      <div class="shop-inv">
+        <div class="shop-inv-head">
+          <span>随身背包（点击可拿在手中 / 收起）</span>
+          <button id="btn-unequip" class="mini-pill">空手</button>
+        </div>
+        <div class="inv-chips" id="inv-chips"><span class="inv-empty">还没有购买商品</span></div>
+      </div>
+    </div>
+  </div>
 
   <!-- Toast status -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>

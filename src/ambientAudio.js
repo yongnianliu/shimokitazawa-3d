@@ -138,5 +138,38 @@ export function createAmbientAudio() {
     }
   }
 
-  return { setEnabled, setRainLevel, update, isEnabled: () => enabled };
+  function playKonbiniChime() {
+    if (!ctx || !enabled || !master) return;
+    const now = ctx.currentTime;
+    // Iconic Japanese convenience store entrance melody
+    const notes = [740, 587.3, 440, 587.3, 659.3, 880];
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + i * 0.16);
+      g.gain.setValueAtTime(0.0001, now + i * 0.16);
+      g.gain.linearRampToValueAtTime(0.22, now + i * 0.16 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.16 + 0.32);
+      osc.connect(g).connect(master);
+      osc.start(now + i * 0.16);
+      osc.stop(now + i * 0.16 + 0.34);
+    });
+  }
+
+  function playRegisterBeep() {
+    if (!ctx || !enabled || !master) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1760, now);
+    g.gain.setValueAtTime(0.22, now);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+    osc.connect(g).connect(master);
+    osc.start(now);
+    osc.stop(now + 0.12);
+  }
+
+  return { setEnabled, setRainLevel, playKonbiniChime, playRegisterBeep, update, isEnabled: () => enabled };
 }

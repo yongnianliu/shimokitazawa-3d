@@ -19,6 +19,8 @@ import { buildCityScene } from './cityBuilder.js';
 import { fetchLiveOSM } from './osmLoader.js';
 import { createHDRPipeline, createPlanarReflector } from './postFx.js';
 import { WEATHER_PRESETS, createWeatherFX, sampleTOD } from './todWeather.js';
+import { createProtagonist } from './playerCharacter.js';
+import { KONBINI_ITEMS, createKonbiniStore } from './konbiniStore.js';
 
 /* =========================================================
  *  下北沢・雨后黄昏 3D (v4.1 Web 标杆 + Mac mini M4 GLB 预览桥接)
@@ -63,6 +65,18 @@ const ui = {
   valWeatherInt: $('val-weather-int'),
   rngWetness: $('rng-wetness'),
   valWetness: $('val-wetness'),
+  genderBar: $('gender-bar'),
+  viewBar: $('view-bar'),
+  drawerWallet: $('drawer-wallet'),
+  btnGotoKonbini: $('btn-goto-konbini'),
+  interactPrompt: $('interact-prompt'),
+  shopModal: $('shop-modal'),
+  shopWallet: $('shop-wallet'),
+  btnCloseShop: $('btn-close-shop'),
+  clerkDialogue: $('clerk-dialogue'),
+  shopGrid: $('shop-grid'),
+  invChips: $('inv-chips'),
+  btnUnequip: $('btn-unequip'),
 };
 
 /* ---------- Renderer ---------- */
@@ -104,6 +118,33 @@ const sky = createAnimeSky(currentMood);
 scene.add(sky.mesh);
 
 const weatherFX = createWeatherFX(scene);
+const protagonist = createProtagonist('female');
+protagonist.root.position.set(0, 0.052, 5.4);
+scene.add(protagonist.root);
+
+let konbiniStore = null;
+let camView = 'third'; // 'third' (default third-person) | 'first'
+let shopOpen = false;
+let nearClerkFlag = false;
+let insideKonbiniFlag = false;
+let walletYen = 2500;
+const playerInventory = []; // [{ item, qty }]
+
+function mountKonbini(pos, rotY) {
+  if (konbiniStore) {
+    scene.remove(konbiniStore.root);
+    konbiniStore = null;
+  }
+  konbiniStore = createKonbiniStore({
+    position: pos,
+    rotationY: rotY,
+    onDoorOpen: () => {
+      ambientAudio.playKonbiniChime();
+      if (!shopOpen) showToast('🔔 いらっしゃいませ！（便利店自动门已开启）', 2200);
+    },
+  });
+  scene.add(konbiniStore.root);
+}
 
 const hemiLight = new THREE.HemisphereLight(currentMood.hemiSky, currentMood.hemiGround, currentMood.hemiIntensity);
 scene.add(hemiLight);
@@ -170,20 +211,20 @@ const GLB_CAM_PRESETS = {
     walk: false,
   },
   shotengai: {
-    pos: new THREE.Vector3(0.0, 1.55, 7.2),
-    target: new THREE.Vector3(-0.2, 2.15, -6.0),
-    fov: 52,
+    pos: new THREE.Vector3(0.0, 0.052, 5.4),
+    target: new THREE.Vector3(-0.15, 1.85, -6.0),
+    fov: 54,
     walk: true,
   },
   viaduct: {
-    pos: new THREE.Vector3(-0.15, 1.52, -2.2),
-    target: new THREE.Vector3(0.45, 1.85, 7.5),
+    pos: new THREE.Vector3(-0.15, 0.052, -2.2),
+    target: new THREE.Vector3(0.35, 1.65, 7.5),
     fov: 54,
     walk: true,
   },
   alley: {
-    pos: new THREE.Vector3(-0.25, 1.52, 2.4),
-    target: new THREE.Vector3(0.1, 2.35, -8.0),
+    pos: new THREE.Vector3(-0.22, 0.052, 2.0),
+    target: new THREE.Vector3(0.05, 1.95, -8.0),
     fov: 54,
     walk: true,
   },
@@ -432,6 +473,9 @@ function mountDistrict(data) {
   city.propsGroup.visible = ui.chkProps.checked;
   scene.add(city.root);
 
+  // Place enterable Japanese Konbini right on the Shotengai corner for pure-Web city too!
+  mountKonbini(new THREE.Vector3(-47.5, 0.02, 54.0), Math.PI * 0.5);
+
   ui.title.textContent = (data.meta?.name || '東京街区').replace(/\s*\([^)]*\)/, '');
   ui.meta.textContent = `${city.stats.core} 栋建筑 · ${currentMood.label}`;
   applyMood(currentMoodKey);
@@ -453,34 +497,131 @@ function syncWalkAnglesFromCamera() {
   walkState.pitch = Math.asin(THREE.MathUtils.clamp(dir.y, -0.85, 0.85));
 }
 
+function getGroundY() {
+  return customGlbRoot ? 0.052 : 0.02;
+}
+
+function snapCameraToProtagonist(instant = true) {
+  const p = protagonist.root.position;
+  const fwdX = -Math.sin(walkState.yaw);
+  const fwdZ = -Math.cos(walkState.yaw);
+  const rightX = Math.cos(walkState.yaw);
+  const rightZ = -Math.sin(walkState.yaw);
+
+  if (camView === 'first') {
+    const eyeH = protagonist.getGender() === 'female' ? 1.52 : 1.64;
+    camera.position.set(p.x, p.y + eyeH, p.z);
+    return;
+  }
+
+  // Third-person over-the-shoulder follow camera (auto pulls in cleanly inside Konbini or narrow alley!)
+  const inAlley = Boolean(customGlbRoot) && p.z < 8.15;
+  const dist = insideKonbiniFlag ? 1.72 : (inAlley ? 2.05 : (customGlbRoot ? 2.45 : 3.5));
+  const shoulder = insideKonbiniFlag ? 0.12 : (inAlley ? 0.14 : 0.26);
+  const cosP = Math.cos(walkState.pitch);
+  const sinP = Math.sin(walkState.pitch);
+
+  const desired = new THREE.Vector3(
+    p.x - fwdX * dist * cosP + rightX * shoulder,
+    THREE.MathUtils.clamp(p.y + 1.50 - sinP * dist, p.y + 0.55, insideKonbiniFlag ? p.y + 2.85 : p.y + 5.5),
+    p.z - fwdZ * dist * cosP + rightZ * shoulder,
+  );
+
+  // Keep camera strictly inside Konbini walls while shopping so walls never occlude the player!
+  if (insideKonbiniFlag && konbiniStore) {
+    const inv = konbiniStore.root.matrixWorld.clone().invert();
+    const loc = desired.clone().applyMatrix4(inv);
+    loc.x = THREE.MathUtils.clamp(loc.x, -2.42, 2.42);
+    loc.z = THREE.MathUtils.clamp(loc.z, -2.35, 2.45);
+    loc.y = THREE.MathUtils.clamp(loc.y, 0.72, 2.92);
+    desired.copy(loc).applyMatrix4(konbiniStore.root.matrixWorld);
+  } else if (inAlley) {
+    desired.x = THREE.MathUtils.clamp(desired.x, -0.92, 0.92);
+  }
+
+  if (instant) camera.position.copy(desired);
+  else camera.position.lerp(desired, 0.22);
+
+  camera.lookAt(
+    p.x + fwdX * 4.2 + rightX * shoulder * 0.45,
+    p.y + 1.44 + sinP * 3.2,
+    p.z + fwdZ * 4.2 + rightZ * shoulder * 0.45,
+  );
+}
+
 function setNavMode(mode, keepPos = true) {
   navMode = mode;
   controls.enabled = mode === 'orbit';
   ui.joystick.classList.toggle('hidden', mode !== 'walk');
   ui.btnMode.textContent = mode === 'walk' ? '切回环绕' : '街头漫游';
+  protagonist.root.visible = mode === 'walk' && camView === 'third';
 
   if (mode === 'walk') {
-    if (!keepPos || camera.position.y > 14) {
-      camera.position.set(-56, 1.95, 64);
-      camera.lookAt(-12, 5.2, 14);
-    } else {
-      camera.position.y = Math.max(1.75, Math.min(camera.position.y, 4.0));
+    if (!keepPos) {
+      const gy = getGroundY();
+      if (customGlbRoot) {
+        protagonist.root.position.set(0.0, gy, 5.4);
+        walkState.yaw = 0;
+        walkState.pitch = -0.04;
+        protagonist.setFacingYaw(Math.PI);
+      } else {
+        protagonist.root.position.set(-56, gy, 64);
+        walkState.yaw = -0.68;
+        walkState.pitch = 0.02;
+        protagonist.setFacingYaw(Math.atan2(Math.sin(0.68), -Math.cos(0.68)));
+      }
     }
-    syncWalkAnglesFromCamera();
+    snapCameraToProtagonist(true);
   } else {
     const fwd = new THREE.Vector3();
     camera.getWorldDirection(fwd);
-    controls.target.copy(camera.position).addScaledVector(fwd, 24);
-    controls.target.y = Math.max(2, controls.target.y);
+    controls.target.copy(camera.position).addScaledVector(fwd, customGlbRoot ? 8 : 24);
+    controls.target.y = Math.max(1.5, controls.target.y);
   }
 }
 
 function goToPreset(name, instant = false) {
+  for (const btn of ui.cameraBar.querySelectorAll('.dock-btn')) {
+    btn.classList.toggle('active', btn.dataset.cam === name);
+  }
+
+  // Dedicated enterable Konbini entrance preset!
+  if (name === 'konbini' && konbiniStore) {
+    camTween = null;
+    const { pos, look } = konbiniStore.getEntrancePose();
+    protagonist.root.position.set(pos.x, getGroundY(), pos.z);
+    const dx = look.x - pos.x;
+    const dz = look.z - pos.z;
+    walkState.yaw = Math.atan2(-dx, -dz);
+    walkState.pitch = -0.05;
+    protagonist.setFacingYaw(Math.atan2(dx, dz));
+    camera.fov = 54;
+    camera.updateProjectionMatrix();
+    insideKonbiniFlag = false;
+    setNavMode('walk', true);
+    snapCameraToProtagonist(true);
+    showToast('🏪 走到玻璃门前自动开门，靠近柜台可与店员购物', 3000);
+    return;
+  }
+
   const presets = customGlbRoot ? GLB_CAM_PRESETS : CAM_PRESETS;
   const p = presets[name];
   if (!p) return;
-  for (const btn of ui.cameraBar.querySelectorAll('.dock-btn')) {
-    btn.classList.toggle('active', btn.dataset.cam === name);
+
+  if (p.walk) {
+    camTween = null;
+    protagonist.root.position.set(p.pos.x, getGroundY(), p.pos.z);
+    const dx = p.target.x - p.pos.x;
+    const dz = p.target.z - p.pos.z;
+    walkState.yaw = Math.atan2(-dx, -dz);
+    walkState.pitch = -0.04;
+    protagonist.setFacingYaw(Math.atan2(dx, dz));
+    camera.fov = p.fov;
+    camera.updateProjectionMatrix();
+    insideKonbiniFlag = false;
+    setNavMode('walk', true);
+    snapCameraToProtagonist(true);
+    return;
   }
 
   if (instant) {
@@ -489,33 +630,41 @@ function goToPreset(name, instant = false) {
     camera.position.copy(p.pos);
     controls.target.copy(p.target);
     camera.lookAt(p.target);
-    setNavMode(p.walk ? 'walk' : 'orbit', true);
-    if (p.walk) syncWalkAnglesFromCamera();
+    setNavMode('orbit', true);
     return;
   }
 
   const startPos = camera.position.clone();
   const startTarget = navMode === 'orbit'
     ? controls.target.clone()
-    : camera.position.clone().addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 25);
+    : camera.position.clone().addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 12);
 
   camTween = {
     startTime: performance.now(),
-    dur: 720,
+    dur: 680,
     startPos,
     endPos: p.pos.clone(),
     startTarget,
     endTarget: p.target.clone(),
     startFov: camera.fov,
     endFov: p.fov,
-    endWalk: p.walk,
+    endWalk: false,
   };
 }
 
 /* ---------- Walk Input ---------- */
 window.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
-  if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) walkState.keys.add(k);
+  if (k === 'e' && nearClerkFlag && !shopOpen && navMode === 'walk') {
+    openShopModal();
+    return;
+  }
+  if (k === 'escape' && shopOpen) {
+    closeShopModal();
+    return;
+  }
+  if (shopOpen) return;
+  if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(k)) walkState.keys.add(k);
 });
 window.addEventListener('keyup', (e) => walkState.keys.delete(e.key.toLowerCase()));
 
@@ -581,6 +730,124 @@ ui.moodBar.addEventListener('click', (e) => {
     ui.chkTodAuto.checked = false;
     applyMood(btn.dataset.mood);
   }
+});
+
+// Protagonist Gender (Male/Female) + Third/First Person Perspective + Konbini Shop UI
+ui.genderBar.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-gender]');
+  if (!btn) return;
+  for (const b of ui.genderBar.querySelectorAll('[data-gender]')) b.classList.toggle('active', b === btn);
+  protagonist.setGender(btn.dataset.gender);
+  showToast(btn.dataset.gender === 'male' ? '已切换主角：东京男主' : '已切换主角：东京女主');
+});
+
+ui.viewBar.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-view]');
+  if (!btn) return;
+  for (const b of ui.viewBar.querySelectorAll('[data-view]')) b.classList.toggle('active', b === btn);
+  camView = btn.dataset.view;
+  protagonist.root.visible = navMode === 'walk' && camView === 'third';
+  if (navMode === 'walk') snapCameraToProtagonist(true);
+  showToast(camView === 'third' ? '已切换至第三人称视角' : '已切换至第一人称视角');
+});
+
+ui.btnGotoKonbini.addEventListener('click', () => {
+  toggleDrawer(false);
+  goToPreset('konbini', true);
+});
+
+function renderShopUI() {
+  const fmt = `¥${walletYen.toLocaleString('en-US')}`;
+  ui.shopWallet.textContent = fmt;
+  ui.drawerWallet.textContent = fmt;
+
+  ui.shopGrid.innerHTML = '';
+  for (const item of KONBINI_ITEMS) {
+    const card = document.createElement('div');
+    card.className = 'shop-item';
+    const disabled = walletYen < item.price ? 'disabled' : '';
+    card.innerHTML = `
+      <div class="shop-item-top">
+        <span class="shop-emoji">${item.icon}</span>
+        <div>
+          <div class="shop-name">${item.name}</div>
+          <div class="shop-jp">${item.jp}</div>
+        </div>
+      </div>
+      <div class="shop-item-foot">
+        <span class="shop-price">¥${item.price}</span>
+        <button class="shop-buy" data-buy="${item.id}" ${disabled}>购买</button>
+      </div>
+    `;
+    ui.shopGrid.appendChild(card);
+  }
+
+  ui.invChips.innerHTML = '';
+  if (playerInventory.length === 0) {
+    ui.invChips.innerHTML = '<span class="inv-empty">还没有购买商品</span>';
+  } else {
+    const eq = protagonist.getEquipped();
+    for (const entry of playerInventory) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'inv-chip' + (eq === entry.item.prop ? ' equipped' : '');
+      btn.dataset.equip = entry.item.prop;
+      btn.textContent = `${entry.item.icon} ${entry.item.name} ×${entry.qty}`;
+      ui.invChips.appendChild(btn);
+    }
+  }
+}
+
+function openShopModal() {
+  shopOpen = true;
+  walkState.keys.clear();
+  walkState.joyX = walkState.joyY = 0;
+  ui.interactPrompt.classList.add('hidden');
+  ui.shopModal.classList.remove('hidden');
+  if (konbiniStore) konbiniStore.triggerClerkBow();
+  ui.clerkDialogue.textContent = '「いらっしゃいませ！欢迎光临下北沢マート，请问想买点什么？」';
+  renderShopUI();
+}
+
+function closeShopModal() {
+  shopOpen = false;
+  ui.shopModal.classList.add('hidden');
+}
+
+ui.interactPrompt.addEventListener('click', openShopModal);
+ui.btnCloseShop.addEventListener('click', closeShopModal);
+ui.shopModal.addEventListener('click', (e) => {
+  if (e.target === ui.shopModal) closeShopModal();
+});
+ui.btnUnequip.addEventListener('click', () => {
+  protagonist.equipItem(null);
+  renderShopUI();
+  showToast('已收起手中物品');
+});
+
+ui.shopGrid.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-buy]');
+  if (!btn) return;
+  const item = KONBINI_ITEMS.find((x) => x.id === btn.dataset.buy);
+  if (!item || walletYen < item.price) return;
+  walletYen -= item.price;
+  const existing = playerInventory.find((x) => x.item.id === item.id);
+  if (existing) existing.qty += 1;
+  else playerInventory.push({ item, qty: 1 });
+
+  ambientAudio.playRegisterBeep();
+  if (konbiniStore) konbiniStore.triggerClerkBow();
+  protagonist.equipItem(item.prop);
+  ui.clerkDialogue.textContent = `「${item.reply}」（已购入 ${item.icon}${item.name}，已拿在手中）`;
+  renderShopUI();
+});
+
+ui.invChips.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-equip]');
+  if (!btn) return;
+  const nextProp = protagonist.getEquipped() === btn.dataset.equip ? null : btn.dataset.equip;
+  protagonist.equipItem(nextProp);
+  renderShopUI();
 });
 
 // Real-time 24h TOD Slider + Quick Period Chips + Auto-Cycle
@@ -942,6 +1209,10 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
     scene.add(root);
     customGlbRoot = root;
 
+    // Mount Enterable Japanese Konbini right on the open South-East street corner of the Tokyo alley!
+    // Alley ends at z=+8.02; Konbini spans x=[1.8..7.0], z=[8.7..14.1], automatic glass doors facing -X at x=+1.8, z=+11.4!
+    mountKonbini(new THREE.Vector3(4.4, 0.052, 11.4), -Math.PI * 0.5);
+
     controls.minDistance = 2.0;
     applyMood(currentMoodKey);
 
@@ -1081,27 +1352,80 @@ function animate(now) {
       if (wantWalk) syncWalkAnglesFromCamera();
     }
   } else if (navMode === 'walk') {
-    euler.set(walkState.pitch, walkState.yaw, 0, 'YXZ');
-    camera.quaternion.setFromEuler(euler);
+    let fwd = shopOpen ? 0 : walkState.joyY;
+    let strafe = shopOpen ? 0 : walkState.joyX;
+    if (!shopOpen) {
+      if (walkState.keys.has('w') || walkState.keys.has('arrowup')) fwd += 1;
+      if (walkState.keys.has('s') || walkState.keys.has('arrowdown')) fwd -= 1;
+      if (walkState.keys.has('d') || walkState.keys.has('arrowright')) strafe += 1;
+      if (walkState.keys.has('a') || walkState.keys.has('arrowleft')) strafe -= 1;
+    }
 
-    let fwd = walkState.joyY, strafe = walkState.joyX;
-    if (walkState.keys.has('w') || walkState.keys.has('arrowup')) fwd += 1;
-    if (walkState.keys.has('s') || walkState.keys.has('arrowdown')) fwd -= 1;
-    if (walkState.keys.has('d') || walkState.keys.has('arrowright')) strafe += 1;
-    if (walkState.keys.has('a') || walkState.keys.has('arrowleft')) strafe -= 1;
+    const inputMag = Math.hypot(fwd, strafe);
+    let moveSpeed = 0;
+    let targetYaw = null;
 
-    if (Math.abs(fwd) > 0.02 || Math.abs(strafe) > 0.02) {
-      const speed = (customGlbRoot ? 3.8 : 11.5) * dt;
+    if (inputMag > 0.02) {
+      const inv = inputMag > 1 ? 1 / inputMag : 1;
+      const nf = fwd * inv;
+      const ns = strafe * inv;
+      const sprint = walkState.keys.has('shift') || inputMag > 0.92 ? 1.32 : 1.0;
+      const baseSpeed = customGlbRoot ? 2.6 : 6.2;
+      moveSpeed = baseSpeed * Math.min(1, inputMag) * sprint;
+
       moveFwd.set(-Math.sin(walkState.yaw), 0, -Math.cos(walkState.yaw));
       moveRight.set(Math.cos(walkState.yaw), 0, -Math.sin(walkState.yaw));
-      const nx = THREE.MathUtils.clamp(camera.position.x + moveFwd.x * fwd * speed + moveRight.x * strafe * speed, -122, 122);
-      const nz = THREE.MathUtils.clamp(camera.position.z + moveFwd.z * fwd * speed + moveRight.z * strafe * speed, -122, 122);
-      const resolved = resolveWalkCollision(nx, nz, 0.9);
-      camera.position.x = resolved.x;
-      camera.position.z = resolved.z;
-      camera.position.y = customGlbRoot ? 1.55 : 1.95;
+      const vx = moveFwd.x * nf + moveRight.x * ns;
+      const vz = moveFwd.z * nf + moveRight.z * ns;
+      targetYaw = Math.atan2(vx, vz);
+
+      const p = protagonist.root.position;
+      let nx = THREE.MathUtils.clamp(p.x + vx * moveSpeed * dt, -122, 122);
+      let nz = THREE.MathUtils.clamp(p.z + vz * moveSpeed * dt, -122, 122);
+
+      if (customGlbRoot && ui.chkCollide.checked) {
+        // Keep protagonist cleanly inside the 1:1 Tokyo alley corridor & south Konbini street plaza
+        nz = THREE.MathUtils.clamp(nz, -6.1, 14.8);
+        if (nz < 8.15) {
+          nx = THREE.MathUtils.clamp(nx, -0.82, 0.82);
+        } else {
+          nx = THREE.MathUtils.clamp(nx, -3.6, 6.85);
+        }
+      } else {
+        const resolved = resolveWalkCollision(nx, nz, 0.55);
+        nx = resolved.x;
+        nz = resolved.z;
+      }
+
+      p.set(nx, getGroundY(), nz);
+      if (konbiniStore && ui.chkCollide.checked) {
+        konbiniStore.resolveCollision(p, 0.34);
+      }
+    }
+
+    protagonist.update(dt, elapsed, moveSpeed, targetYaw);
+
+    if (konbiniStore) {
+      const kStatus = konbiniStore.update(dt, elapsed, protagonist.root.position);
+      insideKonbiniFlag = kStatus.inside;
+      nearClerkFlag = kStatus.nearClerk;
+      ui.interactPrompt.classList.toggle('hidden', !nearClerkFlag || shopOpen);
+    }
+
+    if (camView === 'first') {
+      euler.set(walkState.pitch, walkState.yaw, 0, 'YXZ');
+      camera.quaternion.setFromEuler(euler);
+      snapCameraToProtagonist(true);
+    } else {
+      snapCameraToProtagonist(false);
     }
   } else {
+    protagonist.update(dt, elapsed, 0, null);
+    if (konbiniStore) {
+      konbiniStore.update(dt, elapsed, protagonist.root.position);
+    }
+    nearClerkFlag = false;
+    ui.interactPrompt.classList.add('hidden');
     controls.update();
   }
 
