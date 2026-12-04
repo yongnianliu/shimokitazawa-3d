@@ -41,16 +41,17 @@ def main():
     # 1. Create clean non-overlapping UV2 (`UVMap_GI`) across ALL 150 alley meshes simultaneously!
     t_uv = time.time()
     # Ensure each mesh has unique mesh data if instanced so UV2 doesn't collide,
-    # and clean old temporary UVMap_RoadAO FIRST so UVMap_GI is cleanly slot 1 (TEXCOORD_1)!
+    # and strip duplicate unused artist UV channels so UVMap_GI is STRICTLY slot 1 (TEXCOORD_1)!
     for o in alley_meshes:
         if o.data.users > 1:
             o.data = o.data.copy()
         me = o.data
-        old_rao = me.uv_layers.get("UVMap_RoadAO")
-        if old_rao:
-            me.uv_layers.remove(old_rao)
         if len(me.uv_layers) == 0:
             me.uv_layers.new(name="UVMap")
+        primary_name = me.uv_layers[0].name
+        for uv in list(me.uv_layers):
+            if uv.name != primary_name and uv.name != "UVMap_GI":
+                me.uv_layers.remove(uv)
         uv_gi = me.uv_layers.get("UVMap_GI") or me.uv_layers.new(name="UVMap_GI")
         me.uv_layers.active = uv_gi
 
