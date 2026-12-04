@@ -2,12 +2,15 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import {
   MOODS,
   bakeSkyEnvMap,
   createAnimeSky,
   createMaterialLibrary,
+  createRealisticHDRISky,
   injectBuildingPBR,
+  injectRealisticMicroDetail,
   injectWetReflectionOnArtistRoad,
   updateSignGlow,
 } from './animeMaterials.js';
@@ -102,10 +105,13 @@ scene.fog = new THREE.FogExp2(currentMood.fogColor, currentMood.fogDensity);
 
 const libs = createMaterialLibrary(currentMood, planarReflector.target, planarReflector.reflMatrix);
 let envRT = null;
+let realisticSky = null;
+let realisticHdrTex = null;
 
 function rebuildEnvMap() {
   if (envRT) envRT.dispose();
-  envRT = bakeSkyEnvMap(renderer, sky.mesh);
+  const activeSkyMesh = (customGlbRoot && realisticSky) ? realisticSky.mesh : sky.mesh;
+  envRT = bakeSkyEnvMap(renderer, activeSkyMesh);
   scene.environment = envRT.texture;
 }
 
@@ -207,14 +213,31 @@ function applyMood(key) {
 
   if (hasGI) {
     // lightmap_gi.webp encodes linear HDR irradiance [0..2.5] in sRGB; 2.5*PI = exact 1:1 Cycles brightness
-    const giScale = key === 'sunset' ? 2.85 : (key === 'bluehour' ? 1.95 : 2.65);
+    const giScale = key === 'sunset' ? 2.75 : (key === 'bluehour' ? 1.95 : 2.60);
     const giInt = giScale * Math.PI;
     for (const gm of customGlbGiMats) gm.lightMapIntensity = giInt;
   }
 
-  // Eliminate pink haze inside the 16m alleyway (keep clean subtle dark atmospheric depth!)
-  scene.fog.color.setHex(isGlb ? 0x181c2b : m.fogColor);
-  scene.fog.density = isGlb ? 0.0012 : m.fogDensity;
+  // Sync realistic PolyHaven HDRI sky dome & cool urban horizon silhouettes in GLB mode
+  if (isGlb && realisticSky) {
+    const skyCfg =
+      key === 'sunset'
+        ? { exp: 0.94, tint: [1.02, 0.94, 0.86], horiz: [1.28, 0.86, 0.60], fog: 0x1c202c, skyHex: 0x2c303f }
+        : key === 'bluehour'
+          ? { exp: 0.38, tint: [0.44, 0.60, 1.06], horiz: [0.74, 0.70, 0.94], fog: 0x101524, skyHex: 0x161c2a }
+          : { exp: 0.66, tint: [0.68, 0.80, 1.12], horiz: [1.18, 0.80, 0.62], fog: 0x151a28, skyHex: 0x222938 };
+    realisticSky.uniforms.uExposure.value = skyCfg.exp;
+    realisticSky.uniforms.uTint.value.setRGB(...skyCfg.tint);
+    realisticSky.uniforms.uHorizonTint.value.setRGB(...skyCfg.horiz);
+    scene.fog.color.setHex(skyCfg.fog);
+    scene.fog.density = 0.0010;
+    libs.skylineMat.color.setHex(skyCfg.skyHex);
+  } else {
+    // Eliminate pink haze inside the 16m alleyway (keep clean subtle dark atmospheric depth!)
+    scene.fog.color.setHex(isGlb ? 0x181c2b : m.fogColor);
+    scene.fog.density = isGlb ? 0.0012 : m.fogDensity;
+    libs.skylineMat.color.setHex(m.skylineColor);
+  }
 
   sky.uniforms.uTop.value.setHex(m.skyTop);
   sky.uniforms.uMid.value.setHex(m.skyMid);
@@ -230,7 +253,6 @@ function applyMood(key) {
   libs.roadUniforms.uSunDirW.value.copy(m.sunDir);
   libs.roadUniforms.uSunColW.value.setHex(m.sunColor);
 
-  libs.skylineMat.color.setHex(m.skylineColor);
   libs.outlineMat.color.setHex(m.outlineColor);
 
   for (const mat of libs.litMaterials) {
@@ -264,6 +286,13 @@ function mountDistrict(data) {
     customGlbRoot.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
     customGlbRoot = null;
   }
+  if (realisticSky) {
+    scene.remove(realisticSky.mesh);
+    realisticSky.mesh.geometry.dispose();
+    realisticSky.mesh.material.dispose();
+    realisticSky = null;
+  }
+  sky.mesh.visible = true;
   customGlbWetMeshes = [];
   customGlbGiMats = [];
   customGlbOutlines = null;
@@ -540,6 +569,7 @@ let customGlbGiMats = [];
 let customGlbGiTex = null;
 let customGlbOutlines = null;
 const giTexLoader = new THREE.TextureLoader();
+const rgbeLoader = new RGBELoader();
 
 function ensureRoadEdgeAttr(geo, val) {
   if (!geo.attributes.aRoadEdge) {
@@ -551,11 +581,14 @@ function ensureRoadEdgeAttr(geo, val) {
 async function loadGLBScene(url, label = 'Blender GLB 模型') {
   showToast(`正在加载 ${label}…`, 0);
   try {
-    // Load Cycles M4 Metal baked RGB GI lightmap in parallel when loading district.glb
-    const giUrl = /district\.glb/i.test(url) ? './assets/lightmap_gi.webp?v=7' : null;
-    const [gltf, giTex] = await Promise.all([
+    // Load Cycles M4 Metal baked RGB GI lightmap + real PolyHaven evening sky HDRI in parallel
+    const isRepoDistrict = /district\.glb/i.test(url);
+    const giUrl = isRepoDistrict ? './assets/lightmap_gi.webp?v=9' : null;
+    const hdrUrl = './assets/dusk_sky.hdr?v=9';
+    const [gltf, giTex, hdrTex] = await Promise.all([
       gltfLoader.loadAsync(url),
       giUrl ? giTexLoader.loadAsync(giUrl).catch(() => null) : Promise.resolve(null),
+      realisticHdrTex ? Promise.resolve(realisticHdrTex) : rgbeLoader.loadAsync(hdrUrl).catch(() => null),
     ]);
     if (customGlbRoot) {
       scene.remove(customGlbRoot);
@@ -573,11 +606,24 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
       city = null;
     }
 
+    // Mount real photographed PolyHaven dusk HDRI sky (replacing cartoon pink sky in realistic mode!)
+    if (hdrTex) {
+      hdrTex.minFilter = THREE.LinearFilter;
+      hdrTex.magFilter = THREE.LinearFilter;
+      realisticHdrTex = hdrTex;
+      if (!realisticSky) {
+        realisticSky = createRealisticHDRISky(hdrTex);
+        scene.add(realisticSky.mesh);
+      }
+      sky.mesh.visible = false;
+    }
+
+    const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     if (giTex) {
       giTex.colorSpace = THREE.SRGBColorSpace;
       giTex.flipY = false;
       giTex.channel = 1;
-      giTex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+      giTex.anisotropy = Math.min(4, maxAniso);
       giTex.needsUpdate = true;
       customGlbGiTex = giTex;
     }
@@ -585,6 +631,7 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
     const root = gltf.scene;
     const wetPatched = new Set();
     const giPatched = new Set();
+    const microPatched = new Set();
     let meshCount = 0;
 
     root.traverse((o) => {
@@ -597,7 +644,7 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
       const parentN = (o.parent?.name || '').toLowerCase();
       const matName = (o.material?.name || '').toLowerCase();
 
-      // Sync outer real PLATEAU Tokyo skyline to live twilight moods
+      // Sync outer real PLATEAU Tokyo skyline to realistic cool urban twilight tone
       if (n.includes('skyline') || matName.includes('skyline')) {
         o.material = libs.skylineMat;
         o.castShadow = false;
@@ -613,13 +660,24 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       const hasUv1 = Boolean(o.geometry?.attributes?.uv1);
 
+      // Enable 8x anisotropic filtering on all 2K textures so grazing alley walls & asphalt stay razor-sharp!
+      for (const m of mats) {
+        if (!m) continue;
+        for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap']) {
+          if (m[k] && m[k].anisotropy < maxAniso) {
+            m[k].anisotropy = maxAniso;
+            m[k].needsUpdate = true;
+          }
+        }
+      }
+
       // Attach M4 Metal Cycles path-traced RGB GI lightmap to every hero alley mesh (UV2 = TEXCOORD_1)
       if (giTex && hasUv1) {
         for (const m of mats) {
           if (!m || giPatched.has(m)) continue;
           m.aoMap = null;
           m.lightMap = giTex;
-          m.lightMapIntensity = 2.65 * Math.PI;
+          m.lightMapIntensity = 2.60 * Math.PI;
           m.needsUpdate = true;
           customGlbGiMats.push(m);
           giPatched.add(m);
@@ -627,7 +685,7 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
       }
 
       // Inject real-time planar wet puddle reflections + raindrop ripples DIRECTLY onto the artist road
-      // while preserving its 1K artist asphalt/curb textures AND our M4 Metal baked Cycles GI!
+      // while preserving its 2K artist asphalt/curb textures AND our M4 Metal baked Cycles GI!
       const isArtistRoad =
         n === 'object_290' ||
         (matName === 'ground') ||
@@ -644,10 +702,16 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
         return;
       }
 
+      // Realistic PBR specular differentiation + world-space micro-detail normal/roughness breakup
       for (const m of mats) {
-        if (!m) continue;
-        // Subtle sky IBL for metallic AC brackets/glass/pipes while Cycles GI drives diffuse light!
-        m.envMapIntensity = giTex ? 0.24 : 0.16;
+        if (!m || microPatched.has(m)) continue;
+        const mn = (m.name || '').toLowerCase();
+        const hasEmis = Boolean(m.emissiveMap);
+        const isProp = mn.startsWith('props') || mn.includes('pole');
+        // Glass windows & backlit acrylic signs get strong real-cloud reflections; metal props get crisp rim glints; stucco stays subtle
+        m.envMapIntensity = hasEmis ? 0.88 : (isProp ? 0.62 : 0.36);
+        injectRealisticMicroDetail(m, hasEmis);
+        microPatched.add(m);
       }
     });
 
@@ -708,10 +772,10 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
 
     ui.title.textContent = label;
     ui.meta.textContent = giTex
-      ? `Cycles M4 GI 烘焙 · ${meshCount} 网格 · ${currentMood.label}`
+      ? `2K PBR · M4 GI · HDRI 天空 · ${currentMood.label}`
       : `写实 3D 实景 · ${meshCount} 网格 · ${currentMood.label}`;
     showToast(giTex
-      ? `已加载 ${label}（M4 Cycles 2K GI 烘焙 + 实时雨后倒影）`
+      ? `已加载 ${label}（2K 贴图 + M4 GI 烘焙 + 实拍 HDRI 天空）`
       : `已加载 ${label}（实时雨后倒影 + 实时阴影）`);
   } catch (err) {
     showToast(`GLB 加载失败：${err.message || '请先在 Mac mini M4 导出 assets/district.glb'}`, 4000);
@@ -867,11 +931,12 @@ function animate(now) {
   const isGlbView = Boolean(customGlbRoot);
   hdrPipeline.render(scene, camera, currentMood.sunDir, {
     bloomEnabled: ui.chkBloom.checked,
-    bloomStrength: isGlbView ? currentMood.bloomStrength * 0.65 : currentMood.bloomStrength,
+    bloomStrength: isGlbView ? currentMood.bloomStrength * 0.50 : currentMood.bloomStrength,
     godRayStrength: (ui.chkGodRays.checked && !isGlbView) ? currentMood.godRayStrength : 0.0,
     exposure: isGlbView ? currentMood.exposure * 1.02 : currentMood.exposure,
     sunColor: currentMood.sunColor,
     realisticMode: isGlbView,
+    time: elapsed,
   });
 }
 

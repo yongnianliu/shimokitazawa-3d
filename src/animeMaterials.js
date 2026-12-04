@@ -487,7 +487,7 @@ function createWetSurfaceMaterial(baseHex, pbrTex, roadUniforms, opts) {
 
 /* ---------- Inject Realistic Post-Rain Damp Asphalt + Subtle Scattered Puddles onto Artist GLB Road ---------- */
 export function injectWetReflectionOnArtistRoad(mat, roadUniforms) {
-  mat.envMapIntensity = 0.45;
+  mat.envMapIntensity = 0.72;
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, roadUniforms);
 
@@ -560,10 +560,11 @@ export function injectWetReflectionOnArtistRoad(mat, roadUniforms) {
         .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
-           // Dry/slightly damp asphalt stays realistically rough (0.58-0.78); small puddles sit at ~0.10
-           float baseAsphaltR = max(roughnessFactor, 0.68);
-           float dampR = mix(baseAsphaltR, 0.40 + microG * 0.16, aDamp);
-           roughnessFactor = mix(dampR, 0.09 + microG * 0.04, aPuddle);`
+           // Dry/slightly damp asphalt stays realistically rough with fine porous-pavement micro-grain
+           float fineAgg = arNoise(vWetWPos.xz * 48.0);
+           float baseAsphaltR = max(roughnessFactor, 0.64) + (fineAgg - 0.5) * 0.14;
+           float dampR = mix(baseAsphaltR, 0.36 + microG * 0.14 + (fineAgg - 0.5) * 0.10, aDamp);
+           roughnessFactor = clamp(mix(dampR, 0.08 + microG * 0.04, aPuddle), 0.06, 0.95);`
         )
         .replace(
           '#include <lights_fragment_end>',
@@ -591,7 +592,142 @@ export function injectWetReflectionOnArtistRoad(mat, roadUniforms) {
            }`
         );
   };
-  mat.customProgramCacheKey = () => `shimokita-artist-wet-v6`;
+  mat.customProgramCacheKey = () => `shimokita-artist-wet-v7`;
+  mat.needsUpdate = true;
+  return mat;
+}
+
+/* ---------- Photorealistic HDRI Sky Dome (PolyHaven Evening PureSky for GLB Realistic Mode) ---------- */
+export function createRealisticHDRISky(hdrTex) {
+  const uniforms = {
+    tHdr: { value: hdrTex },
+    uExposure: { value: 0.68 },
+    uYaw: { value: 1.95 },
+    uTint: { value: new THREE.Color(0.68, 0.80, 1.12) },
+    uHorizonTint: { value: new THREE.Color(1.18, 0.80, 0.62) },
+  };
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldDir;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldDir = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D tHdr;
+      uniform float uExposure;
+      uniform float uYaw;
+      uniform vec3 uTint;
+      uniform vec3 uHorizonTint;
+      varying vec3 vWorldDir;
+
+      const float PI = 3.14159265359;
+      void main() {
+        vec3 d = normalize(vWorldDir);
+        float phi = atan(d.z, d.x) + uYaw;
+        float u = fract(phi / (2.0 * PI) + 0.5);
+        float v = clamp(asin(clamp(d.y, -1.0, 1.0)) / PI + 0.5, 0.002, 0.998);
+        vec3 col = texture2D(tHdr, vec2(u, v)).rgb;
+
+        // Subtle photographic twilight temperature blend (cool dusk zenith + warm backlit clouds near horizon)
+        float h = smoothstep(0.02, 0.34, max(d.y, 0.0));
+        vec3 grade = mix(uHorizonTint, uTint, h);
+        col *= grade * uExposure;
+
+        // Darken below horizon cleanly so no bright reflection bleeds under ground apron
+        col *= smoothstep(-0.08, 0.02, d.y);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(420, 48, 32), mat);
+  mesh.frustumCulled = false;
+  return { mesh, uniforms };
+}
+
+/* ---------- Realistic World-Space Micro-Detail Normal/Roughness + Backlit Glass/Lantern Polish ---------- */
+export function injectRealisticMicroDetail(mat, hasEmissive = false) {
+  const key = hasEmissive ? 'shimokita-micro-emis-v7' : 'shimokita-micro-v7';
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader =
+      `varying vec3 vMicroWPos;\n` +
+      shader.vertexShader.replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+         vMicroWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+      );
+
+    shader.fragmentShader =
+      `varying vec3 vMicroWPos;
+       float mdHash(vec3 p) {
+         p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
+         p *= 17.0;
+         return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+       }
+       float mdNoise(vec3 x) {
+         vec3 i = floor(x);
+         vec3 f = fract(x);
+         f = f * f * (3.0 - 2.0 * f);
+         return mix(
+           mix(mix(mdHash(i + vec3(0,0,0)), mdHash(i + vec3(1,0,0)), f.x),
+               mix(mdHash(i + vec3(0,1,0)), mdHash(i + vec3(1,1,0)), f.x), f.y),
+           mix(mix(mdHash(i + vec3(0,0,1)), mdHash(i + vec3(1,0,1)), f.x),
+               mix(mdHash(i + vec3(0,1,1)), mdHash(i + vec3(1,1,1)), f.x), f.y),
+           f.z
+         );
+       }\n` +
+      shader.fragmentShader
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+           float mdDist = length(cameraPosition - vMicroWPos);
+           float mdFade = 1.0 - smoothstep(4.0, 18.0, mdDist);
+           float mdN1 = mdNoise(vMicroWPos * 14.0);
+           float mdN2 = mdNoise(vMicroWPos * 34.0);
+           float mdVal = mdN1 * 0.62 + mdN2 * 0.38;
+           // Tactile surface breakup: eliminates flat plastic/clay roughness while keeping glossy trim crisp!
+           roughnessFactor = clamp(roughnessFactor + (mdVal - 0.5) * 0.16 * mdFade, 0.06, 0.96);`
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+           if (mdFade > 0.02) {
+             vec3 dPdx = dFdx(vMicroWPos);
+             vec3 dPdy = dFdy(vMicroWPos);
+             float e = 0.015;
+             float mdN0 = mdNoise(vMicroWPos * 22.0);
+             float nX = mdNoise((vMicroWPos + vec3(e, 0.0, 0.0)) * 22.0) - mdN0;
+             float nY = mdNoise((vMicroWPos + vec3(0.0, e, 0.0)) * 22.0) - mdN0;
+             float nZ = mdNoise((vMicroWPos + vec3(0.0, 0.0, e)) * 22.0) - mdN0;
+             vec3 gradW = vec3(nX, nY, nZ);
+             vec2 gTan = vec2(dot(gradW, dPdx), dot(gradW, dPdy));
+             normal = normalize(normal + vec3(clamp(gTan * 18.0, vec2(-0.35), vec2(0.35)), 0.0) * 0.24 * mdFade);
+           }`
+        )
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+           ${hasEmissive ? `
+           float eLum = dot(totalEmissiveRadiance, vec3(0.299, 0.587, 0.114));
+           if (eLum > 0.05) {
+             // Natural backlit acrylic/paper lantern falloff (warmer core, richer edges) + glossy glass reflection!
+             float nv = clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0);
+             float coreFalloff = 0.72 + 0.38 * pow(nv, 0.65);
+             float subtleTex = 0.93 + 0.14 * mdVal;
+             totalEmissiveRadiance *= coreFalloff * subtleTex;
+             roughnessFactor = mix(roughnessFactor, 0.12, smoothstep(0.08, 0.35, eLum));
+           }` : ''}`
+        );
+  };
+  mat.customProgramCacheKey = () => key;
   mat.needsUpdate = true;
   return mat;
 }
