@@ -485,6 +485,120 @@ function createWetSurfaceMaterial(baseHex, pbrTex, roadUniforms, opts) {
   return mat;
 }
 
+/* ---------- Inject Real-Time Wet Puddle Reflections + Raindrop Ripples directly onto Artist GLB Road ---------- */
+export function injectWetReflectionOnArtistRoad(mat, roadUniforms) {
+  mat.envMapIntensity = 1.45;
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, roadUniforms);
+
+    shader.vertexShader =
+      `varying vec3 vWetWPos;\n` +
+      shader.vertexShader.replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+         vWetWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+      );
+
+    shader.fragmentShader =
+      `uniform float uTime;
+       uniform float uWetness;
+       uniform float uReflOn;
+       uniform sampler2D uRefl;
+       uniform mat4 uReflMatrix;
+       uniform vec3 uSunDirW;
+       uniform vec3 uSunColW;
+       varying vec3 vWetWPos;
+
+       float arHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+       vec2 arHash2(vec2 p) { return vec2(arHash(p), arHash(p + vec2(37.2, 17.9))); }
+       float arNoise(vec2 p) {
+         vec2 i = floor(p), f = fract(p);
+         f = f * f * (3.0 - 2.0 * f);
+         return mix(
+           mix(arHash(i), arHash(i + vec2(1.0, 0.0)), f.x),
+           mix(arHash(i + vec2(0.0, 1.0)), arHash(i + vec2(1.0, 1.0)), f.x),
+           f.y
+         );
+       }
+       float arFbm(vec2 p) {
+         return arNoise(p) * 0.52 + arNoise(p * 2.15 + 3.1) * 0.28 + arNoise(p * 4.3 + 7.4) * 0.14 + arNoise(p * 8.7 + 1.2) * 0.06;
+       }
+       vec2 arRainRipple(vec2 wp, float t) {
+         vec2 g = vec2(0.0);
+         for (int layer = 0; layer < 2; layer++) {
+           vec2 p = wp * (layer == 0 ? 1.05 : 1.75) + vec2(float(layer) * 11.7);
+           vec2 id = floor(p);
+           vec2 f = fract(p) - 0.5;
+           vec2 rnd = arHash2(id);
+           float age = fract(t * (0.30 + rnd.x * 0.22) + rnd.y);
+           float isOn = step(0.48, arHash(id + floor(t * 0.30 + rnd.y)));
+           vec2 d = f - (rnd - 0.5) * 0.52;
+           float dist = length(d);
+           float ringR = age * 0.46;
+           float ring = sin((dist - ringR) * 42.0) * exp(-abs(dist - ringR) * 17.0) * (1.0 - age) * isOn;
+           g += normalize(d + vec2(1e-4)) * ring;
+         }
+         return g;
+       }\n` +
+      shader.fragmentShader
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+           // Domain-warped organic alley rain puddles scaled for 1:1 3.2m Tokyo alleyway
+           vec2 wp = vWetWPos.xz * 0.24;
+           vec2 warp = vec2(arFbm(wp + vec2(1.7, 9.2)), arFbm(wp + vec2(8.3, 2.8))) - 0.5;
+           float pN = arFbm(wp * 1.3 + warp * 0.9);
+           float microG = arNoise(vWetWPos.xz * 14.0);
+
+           // Favor center-lane & gutter water pools; keep curb edges slightly damp
+           float aPuddle = smoothstep(0.54, 0.39, pN) * uWetness;
+           float aDamp = smoothstep(0.76, 0.42, pN) * uWetness;
+
+           // Wet asphalt darkens realistically (eliminates dry chalky gray!)
+           diffuseColor.rgb *= mix(0.72, 0.30, aPuddle * 0.85 + aDamp * 0.48);`
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+           float dampR = mix(roughnessFactor * 0.75, 0.26 + microG * 0.12, aDamp);
+           roughnessFactor = mix(dampR, 0.04, aPuddle);`
+        )
+        .replace(
+          '#include <lights_fragment_end>',
+          `#include <lights_fragment_end>
+           if (uReflOn > 0.5 && uWetness > 0.05 && (aPuddle > 0.01 || aDamp > 0.05)) {
+             vec4 rProj = uReflMatrix * vec4(vWetWPos, 1.0);
+             vec2 rUv = rProj.xy / max(rProj.w, 0.0001);
+
+             vec2 dropRip = arRainRipple(vWetWPos.xz, uTime) * 0.0055 * aPuddle;
+             vec2 breezeRip = vec2(
+               sin(vWetWPos.x * 3.5 + uTime * 1.3) * 0.001,
+               cos(vWetWPos.z * 3.1 - uTime * 1.1) * 0.001
+             ) * aPuddle;
+             vec2 grainJ = (vec2(microG, arNoise(vWetWPos.xz * 15.0 + 4.0)) - 0.5) * 0.012 * (1.0 - aPuddle);
+
+             float blurR = mix(0.0020, 0.022, clamp((roughnessFactor - 0.04) * 2.2, 0.0, 1.0));
+             vec2 cUv = clamp(rUv + dropRip + breezeRip + grainJ, vec2(0.004), vec2(0.996));
+             vec3 reflCol = texture2D(uRefl, cUv).rgb * 0.36;
+             reflCol += texture2D(uRefl, clamp(cUv + vec2( blurR,  blurR * 0.6), vec2(0.004), vec2(0.996))).rgb * 0.16;
+             reflCol += texture2D(uRefl, clamp(cUv + vec2(-blurR,  blurR * 0.6), vec2(0.004), vec2(0.996))).rgb * 0.16;
+             reflCol += texture2D(uRefl, clamp(cUv + vec2( blurR * 0.6, -blurR), vec2(0.004), vec2(0.996))).rgb * 0.16;
+             reflCol += texture2D(uRefl, clamp(cUv + vec2(-blurR * 0.6, -blurR), vec2(0.004), vec2(0.996))).rgb * 0.16;
+
+             vec3 vDir = normalize(cameraPosition - vWetWPos);
+             float fresnel = 0.18 + 0.82 * pow(1.0 - max(vDir.y, 0.0), 3.0);
+             float reflMix = clamp((aPuddle * 0.92 + aDamp * (1.0 - aPuddle) * 0.32) * fresnel, 0.0, 0.92);
+             reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, reflCol, reflMix);
+             // Crisp mirror boost for glowing neon signs & lanterns reflected in puddles!
+             reflectedLight.directSpecular += reflCol * (aPuddle * 0.55 + aDamp * 0.15) * fresnel;
+           }`
+        );
+  };
+  mat.customProgramCacheKey = () => `shimokita-artist-wet-v5`;
+  mat.needsUpdate = true;
+  return mat;
+}
+
 /* ---------- Anime Backlit Leaf Canopy Material (Supports per-instance color + GPU Wind Sway!) ---------- */
 function createAnimeFoliageMaterial(leafTex, envUniforms, keySuffix) {
   const mat = new THREE.MeshStandardMaterial({

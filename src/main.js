@@ -8,6 +8,7 @@ import {
   createAnimeSky,
   createMaterialLibrary,
   injectBuildingPBR,
+  injectWetReflectionOnArtistRoad,
   updateSignGlow,
 } from './animeMaterials.js';
 import { createAmbientAudio } from './ambientAudio.js';
@@ -191,19 +192,19 @@ function applyMood(key) {
   const m = currentMood;
 
   const isGlb = Boolean(customGlbRoot);
-  sunLight.position.copy(m.sunDir).multiplyScalar(170);
+  sunLight.position.copy(m.sunDir).multiplyScalar(isGlb ? 48 : 170);
   sunLight.color.setHex(m.sunColor);
-  sunLight.intensity = isGlb ? m.sunIntensity * 0.70 : m.sunIntensity;
+  sunLight.intensity = isGlb ? m.sunIntensity * 0.92 : m.sunIntensity;
 
   hemiLight.color.setHex(m.hemiSky);
   hemiLight.groundColor.setHex(m.hemiGround);
-  hemiLight.intensity = isGlb ? m.hemiIntensity * 0.42 : m.hemiIntensity;
+  hemiLight.intensity = isGlb ? m.hemiIntensity * 0.24 : m.hemiIntensity;
 
   fillLight.color.setHex(m.fillColor);
-  fillLight.intensity = isGlb ? m.fillIntensity * 0.32 : m.fillIntensity;
+  fillLight.intensity = isGlb ? m.fillIntensity * 0.18 : m.fillIntensity;
 
   scene.fog.color.setHex(m.fogColor);
-  scene.fog.density = isGlb ? m.fogDensity * 0.85 : m.fogDensity;
+  scene.fog.density = isGlb ? m.fogDensity * 0.72 : m.fogDensity;
 
   sky.uniforms.uTop.value.setHex(m.skyTop);
   sky.uniforms.uMid.value.setHex(m.skyMid);
@@ -255,6 +256,9 @@ function mountDistrict(data) {
   }
   customGlbWetMeshes = [];
   customGlbOutlines = null;
+  // Restore wide 270m shadow frustum for pure Web city
+  Object.assign(sunLight.shadow.camera, { left: -135, right: 135, top: 135, bottom: -135, near: 10, far: 360 });
+  sunLight.shadow.camera.updateProjectionMatrix();
   if (city) {
     scene.remove(city.root);
     city.root.traverse((obj) => {
@@ -415,6 +419,7 @@ ui.moodBar.addEventListener('click', (e) => {
   if (btn) {
     applyMood(btn.dataset.mood);
     if (city) ui.meta.textContent = `${city.stats.core} 栋建筑 · ${currentMood.label}`;
+    else if (customGlbRoot) ui.meta.textContent = `写实 3D 实景 · ${currentMood.label}`;
   }
 });
 
@@ -545,6 +550,7 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
     }
 
     const root = gltf.scene;
+    const wetPatched = new Set();
     let meshCount = 0;
 
     root.traverse((o) => {
@@ -554,6 +560,7 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
       meshCount++;
 
       const n = (o.name || '').toLowerCase();
+      const parentN = (o.parent?.name || '').toLowerCase();
       const matName = (o.material?.name || '').toLowerCase();
 
       // Sync outer real PLATEAU Tokyo skyline to live twilight moods
@@ -563,32 +570,57 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
         return;
       }
 
-      // Preserve 100% of the artist's photorealistic PBR materials & asphalt road (no coarse canvas overwrite!)
+      // Inject real-time planar wet puddle reflections + raindrop ripples DIRECTLY onto the artist road
+      // while preserving its 1K artist asphalt/curb textures AND our M4 Metal baked contact AO!
+      const isArtistRoad =
+        n.includes('ground') ||
+        parentN.includes('ground') ||
+        n === 'object_290' ||
+        matName.includes('ground') ||
+        matName.includes('road');
+
       const mats = Array.isArray(o.material) ? o.material : [o.material];
+      if (isArtistRoad) {
+        o.castShadow = false;
+        customGlbWetMeshes.push(o);
+        for (const m of mats) {
+          if (!m || wetPatched.has(m)) continue;
+          if (m.aoMap) m.aoMapIntensity = 1.45;
+          injectWetReflectionOnArtistRoad(m, libs.roadUniforms);
+          wetPatched.add(m);
+        }
+        return;
+      }
+
       for (const m of mats) {
         if (!m) continue;
-        const mn = (m.name || '').toLowerCase();
-        if (n.includes('ground') || n === 'object_290' || mn.includes('ground')) {
-          m.envMapIntensity = 1.65;
-          o.castShadow = false;
-        } else {
-          m.envMapIntensity = 0.85;
-        }
+        m.envMapIntensity = 0.72;
       }
     });
 
-    // Real warm & neon bounce point lights tucked inside the 1:1 Tokyo alleyway!
-    const alleyLights = [
-      { pos: [1.0, 1.45, 6.5],   col: 0xffe4c4, int: 6.5, dist: 9.0 },  // Glowing red/blue vending machines
-      { pos: [0.0, 2.95, 2.2],   col: 0xffb866, int: 7.5, dist: 11.0 }, // Mid-alley hanging string lamp
-      { pos: [0.55, 2.45, -1.5], col: 0xff7848, int: 6.5, dist: 10.0 }, // Red paper lantern + Bar Flower
-      { pos: [-0.2, 2.30, -5.2], col: 0xffc878, int: 7.0, dist: 10.0 }, // Far bend Jazz Bar glow
-    ];
-    for (const cfg of alleyLights) {
-      const pl = new THREE.PointLight(cfg.col, cfg.int, cfg.dist, 1.8);
-      pl.position.set(...cfg.pos);
-      root.add(pl);
-    }
+    // High-contrast, localized cinema alley lighting:
+    // 1 key shadow-casting overhead streetlamp + 2 tight localized neon/lantern pools (NO washed-out flood!)
+    const keyLamp = new THREE.PointLight(0xffae56, 5.2, 13.0, 2.0);
+    keyLamp.position.set(0.0, 2.85, 1.8);
+    keyLamp.castShadow = true;
+    keyLamp.shadow.mapSize.set(1024, 1024);
+    keyLamp.shadow.bias = -0.0025;
+    keyLamp.shadow.radius = 2.5;
+    root.add(keyLamp);
+
+    const lanternGlow = new THREE.PointLight(0xff5e36, 4.2, 6.2, 2.0);
+    lanternGlow.position.set(0.65, 2.35, -1.6);
+    root.add(lanternGlow);
+
+    const vendGlow = new THREE.PointLight(0xcce4ff, 3.8, 5.5, 2.0);
+    vendGlow.position.set(0.95, 1.35, 6.5);
+    root.add(vendGlow);
+
+    // Tighten directional sun shadow frustum to +-18m -> 8x sharper shadows (1.7cm texels!) inside 1:1 alley!
+    Object.assign(sunLight.shadow.camera, { left: -18, right: 18, top: 18, bottom: -18, near: 2, far: 110 });
+    sunLight.shadow.bias = -0.0004;
+    sunLight.shadow.normalBias = 0.015;
+    sunLight.shadow.camera.updateProjectionMatrix();
 
     // Auto-frame & rest cleanly on y = 0
     const box = new THREE.Box3().setFromObject(root);
@@ -602,7 +634,6 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
     applyMood(currentMoodKey);
 
     if (size.x > 100 && size.z > 100) {
-      // Open directly on the jaw-dropping 1:1 street-level entrance view!
       goToPreset('shotengai', true);
     } else {
       const span = Math.max(size.x, size.z, 20);
@@ -613,7 +644,7 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
 
     ui.title.textContent = label;
     ui.meta.textContent = `写实 3D 实景 · ${meshCount} 网格 · ${currentMood.label}`;
-    showToast(`已加载 ${label}（${meshCount} 网格 · 真实 PBR 写实资产）`);
+    showToast(`已加载 ${label}（实时雨后倒影 + 实时阴影 + M4 接触阴影）`);
   } catch (err) {
     showToast(`GLB 加载失败：${err.message || '请先在 Mac mini M4 导出 assets/district.glb'}`, 4000);
   }
