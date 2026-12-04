@@ -194,17 +194,19 @@ function applyMood(key) {
   const isGlb = Boolean(customGlbRoot);
   sunLight.position.copy(m.sunDir).multiplyScalar(isGlb ? 48 : 170);
   sunLight.color.setHex(m.sunColor);
-  sunLight.intensity = isGlb ? m.sunIntensity * 0.92 : m.sunIntensity;
+  sunLight.intensity = isGlb ? m.sunIntensity * 0.78 : m.sunIntensity;
 
-  hemiLight.color.setHex(m.hemiSky);
-  hemiLight.groundColor.setHex(m.hemiGround);
-  hemiLight.intensity = isGlb ? m.hemiIntensity * 0.24 : m.hemiIntensity;
+  // Deep realistic alley shadows: cut bright pastel sky ambient drastically in GLB mode!
+  hemiLight.color.setHex(isGlb ? 0x5c7399 : m.hemiSky);
+  hemiLight.groundColor.setHex(isGlb ? 0x10131c : m.hemiGround);
+  hemiLight.intensity = isGlb ? 0.22 : m.hemiIntensity;
 
   fillLight.color.setHex(m.fillColor);
-  fillLight.intensity = isGlb ? m.fillIntensity * 0.18 : m.fillIntensity;
+  fillLight.intensity = isGlb ? 0.12 : m.fillIntensity;
 
-  scene.fog.color.setHex(m.fogColor);
-  scene.fog.density = isGlb ? m.fogDensity * 0.72 : m.fogDensity;
+  // Eliminate pink haze inside the 16m alleyway (keep clean subtle dark atmospheric depth!)
+  scene.fog.color.setHex(isGlb ? 0x181c2b : m.fogColor);
+  scene.fog.density = isGlb ? 0.0012 : m.fogDensity;
 
   sky.uniforms.uTop.value.setHex(m.skyTop);
   sky.uniforms.uMid.value.setHex(m.skyMid);
@@ -594,7 +596,8 @@ async function loadGLBScene(url, label = 'Blender GLB 模型') {
 
       for (const m of mats) {
         if (!m) continue;
-        m.envMapIntensity = 0.72;
+        // Narrow alley walls are occluded from 90% of the open sky -> low IBL prevents milky pink shadow wash!
+        m.envMapIntensity = 0.16;
       }
     });
 
@@ -796,12 +799,14 @@ function animate(now) {
   }
 
   // Render HDR Scene + Multi-Pass Bloom + Volumetric Sunset God Rays + AgX Tone Mapping
+  const isGlbView = Boolean(customGlbRoot);
   hdrPipeline.render(scene, camera, currentMood.sunDir, {
     bloomEnabled: ui.chkBloom.checked,
-    bloomStrength: currentMood.bloomStrength,
-    godRayStrength: ui.chkGodRays.checked ? currentMood.godRayStrength : 0.0,
-    exposure: currentMood.exposure,
+    bloomStrength: isGlbView ? currentMood.bloomStrength * 0.65 : currentMood.bloomStrength,
+    godRayStrength: (ui.chkGodRays.checked && !isGlbView) ? currentMood.godRayStrength : 0.0,
+    exposure: isGlbView ? currentMood.exposure * 0.92 : currentMood.exposure,
     sunColor: currentMood.sunColor,
+    realisticMode: isGlbView,
   });
 }
 

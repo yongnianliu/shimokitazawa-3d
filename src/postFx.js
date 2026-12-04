@@ -87,6 +87,7 @@ export function createHDRPipeline(renderer) {
       uSunVis: { value: 0.0 },
       uSunColor: { value: new THREE.Color(0xffb86c) },
       uAspect: { value: 1.6 },
+      uRealisticMode: { value: 0.0 },
     },
     vertexShader: FULLSCREEN_VERT,
     fragmentShader: /* glsl */ `
@@ -99,6 +100,7 @@ export function createHDRPipeline(renderer) {
       uniform float uSunVis;
       uniform vec3 uSunColor;
       uniform float uAspect;
+      uniform float uRealisticMode;
       varying vec2 vUv;
 
       // Blender / Saltline AgX Filmic Tone Mapping (outputs display-ready sRGB!)
@@ -136,8 +138,8 @@ export function createHDRPipeline(renderer) {
         vec3 bloom = texture2D(tBloom, vUv).rgb;
         vec3 col = hdr + bloom * uBloomStrength;
 
-        // Volumetric Crepuscular Sunset God Rays + Atmospheric Lens Halo
-        if (uSunVis > 0.01) {
+        // Volumetric Crepuscular Sunset God Rays + Atmospheric Lens Halo (anime mode only)
+        if (uSunVis > 0.01 && uRealisticMode < 0.5) {
           vec2 d = vUv - uSunUv;
           d.x *= uAspect;
           float r = length(d);
@@ -166,14 +168,26 @@ export function createHDRPipeline(renderer) {
         // AgX Filmic Tone Mapping (display-ready sRGB)
         col = agxToneMapSRGB(col * uExposure);
 
-        // Makoto Shinkai anime color grading (rich golden highlights, cool luminous plum shadows)
-        float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-        vec3 shadowTint = vec3(0.92, 0.91, 1.07);
-        vec3 highTint = vec3(1.06, 1.00, 0.94);
-        col *= mix(shadowTint, highTint, smoothstep(0.14, 0.76, lum));
+        if (uRealisticMode > 0.5) {
+          // Realistic Tokyo street photography grade: crisp deep blacks (NO milky pink veil!),
+          // subtle cool-slate shadow depth & natural saturation!
+          col = max(col - vec3(0.018), vec3(0.0)) / 0.982;
+          col = pow(col, vec3(1.24));
+          float rLum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          vec3 coolShad = vec3(0.92, 0.96, 1.05);
+          vec3 natHigh  = vec3(1.03, 1.00, 0.97);
+          col *= mix(coolShad, natHigh, smoothstep(0.08, 0.65, rLum));
+          col = mix(vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), col, 1.08);
+        } else {
+          // Makoto Shinkai anime color grading (for pure Web v1.0 benchmark)
+          float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          vec3 shadowTint = vec3(0.92, 0.91, 1.07);
+          vec3 highTint = vec3(1.06, 1.00, 0.94);
+          col *= mix(shadowTint, highTint, smoothstep(0.14, 0.76, lum));
 
-        float lum2 = dot(col, vec3(0.2126, 0.7152, 0.0722));
-        col = mix(vec3(lum2), col, 1.24);
+          float lum2 = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          col = mix(vec3(lum2), col, 1.24);
+        }
 
         // Soft filmic vignette
         vec2 q = vUv - 0.5;
@@ -208,7 +222,7 @@ export function createHDRPipeline(renderer) {
   const camDir = new THREE.Vector3();
 
   function render(scene, camera, sunDir, opts) {
-    const { bloomEnabled, bloomStrength, godRayStrength = 0.32, exposure, sunColor } = opts;
+    const { bloomEnabled, bloomStrength, godRayStrength = 0.32, exposure, sunColor, realisticMode = false } = opts;
 
     if (!bloomEnabled) {
       renderer.setRenderTarget(null);
@@ -263,6 +277,7 @@ export function createHDRPipeline(renderer) {
     compMat.uniforms.uGodRayStrength.value = godRayStrength;
     compMat.uniforms.uExposure.value = exposure;
     compMat.uniforms.uSunColor.value.setHex(sunColor);
+    compMat.uniforms.uRealisticMode.value = realisticMode ? 1.0 : 0.0;
 
     renderer.setRenderTarget(null);
     renderer.render(quadScene, orthoCam);

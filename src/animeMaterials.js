@@ -485,9 +485,9 @@ function createWetSurfaceMaterial(baseHex, pbrTex, roadUniforms, opts) {
   return mat;
 }
 
-/* ---------- Inject Real-Time Wet Puddle Reflections + Raindrop Ripples directly onto Artist GLB Road ---------- */
+/* ---------- Inject Realistic Post-Rain Damp Asphalt + Subtle Scattered Puddles onto Artist GLB Road ---------- */
 export function injectWetReflectionOnArtistRoad(mat, roadUniforms) {
-  mat.envMapIntensity = 1.45;
+  mat.envMapIntensity = 0.45;
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, roadUniforms);
 
@@ -526,16 +526,16 @@ export function injectWetReflectionOnArtistRoad(mat, roadUniforms) {
        vec2 arRainRipple(vec2 wp, float t) {
          vec2 g = vec2(0.0);
          for (int layer = 0; layer < 2; layer++) {
-           vec2 p = wp * (layer == 0 ? 1.05 : 1.75) + vec2(float(layer) * 11.7);
+           vec2 p = wp * (layer == 0 ? 1.15 : 1.9) + vec2(float(layer) * 11.7);
            vec2 id = floor(p);
            vec2 f = fract(p) - 0.5;
            vec2 rnd = arHash2(id);
-           float age = fract(t * (0.30 + rnd.x * 0.22) + rnd.y);
-           float isOn = step(0.48, arHash(id + floor(t * 0.30 + rnd.y)));
+           float age = fract(t * (0.26 + rnd.x * 0.20) + rnd.y);
+           float isOn = step(0.62, arHash(id + floor(t * 0.26 + rnd.y)));
            vec2 d = f - (rnd - 0.5) * 0.52;
            float dist = length(d);
-           float ringR = age * 0.46;
-           float ring = sin((dist - ringR) * 42.0) * exp(-abs(dist - ringR) * 17.0) * (1.0 - age) * isOn;
+           float ringR = age * 0.42;
+           float ring = sin((dist - ringR) * 40.0) * exp(-abs(dist - ringR) * 18.0) * (1.0 - age) * isOn;
            g += normalize(d + vec2(1e-4)) * ring;
          }
          return g;
@@ -544,57 +544,54 @@ export function injectWetReflectionOnArtistRoad(mat, roadUniforms) {
         .replace(
           '#include <map_fragment>',
           `#include <map_fragment>
-           // Domain-warped organic alley rain puddles scaled for 1:1 3.2m Tokyo alleyway
-           vec2 wp = vWetWPos.xz * 0.24;
+           // Realistic post-rain alley: ~85% matte/damp dark grainy asphalt, only ~15% shallow scattered puddles!
+           vec2 wp = vWetWPos.xz * 0.34;
            vec2 warp = vec2(arFbm(wp + vec2(1.7, 9.2)), arFbm(wp + vec2(8.3, 2.8))) - 0.5;
-           float pN = arFbm(wp * 1.3 + warp * 0.9);
-           float microG = arNoise(vWetWPos.xz * 14.0);
+           float pN = arFbm(wp * 1.45 + warp * 0.85);
+           float microG = arNoise(vWetWPos.xz * 18.0);
 
-           // Favor center-lane & gutter water pools; keep curb edges slightly damp
-           float aPuddle = smoothstep(0.54, 0.39, pN) * uWetness;
-           float aDamp = smoothstep(0.76, 0.42, pN) * uWetness;
+           // Tight puddle mask (~15% coverage, small organic low-lying patches — NOT a flooded river!)
+           float aPuddle = smoothstep(0.37, 0.27, pN) * uWetness;
+           float aDamp = smoothstep(0.56, 0.35, pN) * uWetness;
 
-           // Wet asphalt darkens realistically (eliminates dry chalky gray!)
-           diffuseColor.rgb *= mix(0.72, 0.30, aPuddle * 0.85 + aDamp * 0.48);`
+           // Dark rich wet Tokyo asphalt (eliminates chalky bright gray while preserving texture & contact AO)
+           diffuseColor.rgb *= mix(0.62, 0.32, aPuddle * 0.75 + aDamp * 0.38);`
         )
         .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
-           float dampR = mix(roughnessFactor * 0.75, 0.26 + microG * 0.12, aDamp);
-           roughnessFactor = mix(dampR, 0.04, aPuddle);`
+           // Dry/slightly damp asphalt stays realistically rough (0.58-0.78); small puddles sit at ~0.10
+           float baseAsphaltR = max(roughnessFactor, 0.68);
+           float dampR = mix(baseAsphaltR, 0.40 + microG * 0.16, aDamp);
+           roughnessFactor = mix(dampR, 0.09 + microG * 0.04, aPuddle);`
         )
         .replace(
           '#include <lights_fragment_end>',
           `#include <lights_fragment_end>
-           if (uReflOn > 0.5 && uWetness > 0.05 && (aPuddle > 0.01 || aDamp > 0.05)) {
+           if (uReflOn > 0.5 && uWetness > 0.05 && aPuddle > 0.02) {
              vec4 rProj = uReflMatrix * vec4(vWetWPos, 1.0);
              vec2 rUv = rProj.xy / max(rProj.w, 0.0001);
 
-             vec2 dropRip = arRainRipple(vWetWPos.xz, uTime) * 0.0055 * aPuddle;
-             vec2 breezeRip = vec2(
-               sin(vWetWPos.x * 3.5 + uTime * 1.3) * 0.001,
-               cos(vWetWPos.z * 3.1 - uTime * 1.1) * 0.001
-             ) * aPuddle;
-             vec2 grainJ = (vec2(microG, arNoise(vWetWPos.xz * 15.0 + 4.0)) - 0.5) * 0.012 * (1.0 - aPuddle);
+             vec2 dropRip = arRainRipple(vWetWPos.xz, uTime) * 0.0038 * aPuddle;
+             vec2 grainJ = (vec2(microG, arNoise(vWetWPos.xz * 19.0 + 4.0)) - 0.5) * 0.009 * (1.0 - aPuddle * 0.7);
 
-             float blurR = mix(0.0020, 0.022, clamp((roughnessFactor - 0.04) * 2.2, 0.0, 1.0));
-             vec2 cUv = clamp(rUv + dropRip + breezeRip + grainJ, vec2(0.004), vec2(0.996));
+             float blurR = mix(0.0028, 0.018, clamp((roughnessFactor - 0.08) * 2.5, 0.0, 1.0));
+             vec2 cUv = clamp(rUv + dropRip + grainJ, vec2(0.004), vec2(0.996));
              vec3 reflCol = texture2D(uRefl, cUv).rgb * 0.36;
              reflCol += texture2D(uRefl, clamp(cUv + vec2( blurR,  blurR * 0.6), vec2(0.004), vec2(0.996))).rgb * 0.16;
              reflCol += texture2D(uRefl, clamp(cUv + vec2(-blurR,  blurR * 0.6), vec2(0.004), vec2(0.996))).rgb * 0.16;
              reflCol += texture2D(uRefl, clamp(cUv + vec2( blurR * 0.6, -blurR), vec2(0.004), vec2(0.996))).rgb * 0.16;
              reflCol += texture2D(uRefl, clamp(cUv + vec2(-blurR * 0.6, -blurR), vec2(0.004), vec2(0.996))).rgb * 0.16;
 
+             // Physically plausible restrained puddle reflection (absorbed by dark asphalt beneath)
              vec3 vDir = normalize(cameraPosition - vWetWPos);
-             float fresnel = 0.18 + 0.82 * pow(1.0 - max(vDir.y, 0.0), 3.0);
-             float reflMix = clamp((aPuddle * 0.92 + aDamp * (1.0 - aPuddle) * 0.32) * fresnel, 0.0, 0.92);
-             reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, reflCol, reflMix);
-             // Crisp mirror boost for glowing neon signs & lanterns reflected in puddles!
-             reflectedLight.directSpecular += reflCol * (aPuddle * 0.55 + aDamp * 0.15) * fresnel;
+             float fresnel = 0.06 + 0.72 * pow(1.0 - max(vDir.y, 0.0), 3.4);
+             float reflMix = clamp(aPuddle * fresnel * 0.68, 0.0, 0.58);
+             reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, reflCol * 0.55, reflMix);
            }`
         );
   };
-  mat.customProgramCacheKey = () => `shimokita-artist-wet-v5`;
+  mat.customProgramCacheKey = () => `shimokita-artist-wet-v6`;
   mat.needsUpdate = true;
   return mat;
 }
