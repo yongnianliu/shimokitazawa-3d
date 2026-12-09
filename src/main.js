@@ -19,7 +19,7 @@ import { buildCityScene } from './cityBuilder.js';
 import { fetchLiveOSM } from './osmLoader.js';
 import { createHDRPipeline, createPlanarReflector } from './postFx.js';
 import { WEATHER_PRESETS, createWeatherFX, sampleTOD } from './todWeather.js';
-import { createProtagonist } from './playerCharacter.js?v=20';
+import { createProtagonist } from './playerCharacter.js?v=21';
 import { KONBINI_ITEMS, createKonbiniStore } from './konbiniStore.js?v=13';
 import { createClothingStore } from './clothingStore.js?v=16';
 
@@ -927,10 +927,10 @@ ui.invChips.addEventListener('click', (e) => {
 
 /* ---------- 试衣间 · 换装模式 ---------- */
 const DEFAULT_PREVIEW = {
-  female: { top: 0xf4f4f2, bottom: 0x1a1b20, hose: 0x26262b, shoes: 0x1a1a1e },
+  female: { outfit: 0xf3e4dc },
   male: { top: 0x1f2b45, inner: 0xa9c4e0, bottom: 0x23252b, shoes: 0x3a3a3e },
 };
-const hex6 = (h) => '#' + h.toString(16).padStart(6, '0');
+const hex6 = (h) => '#' + ((h ?? 0xdddddd) >>> 0).toString(16).padStart(6, '0');
 
 function withFade(fn) {
   ui.fade.classList.add('on');
