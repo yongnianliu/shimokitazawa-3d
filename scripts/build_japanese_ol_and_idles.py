@@ -207,18 +207,18 @@ def build_sculpted_stocking_legs_and_heels(arm, root_parent, stock_mat, heel_mat
         # Natural feminine thigh-to-calf curve shifted gently inward so inner thighs never look splayed!
         # Note: -Y is forward (shin/knee front), +Y is backward (calf curve)
         stations = [
-            (0.00, 0.068, 0.070,  0.004, -0.015 * sgn),  # Upper thigh tucked cleanly inside skirt
-            (0.10, 0.066, 0.068,  0.003, -0.013 * sgn),
-            (0.22, 0.062, 0.064,  0.002, -0.010 * sgn),
-            (0.32, 0.056, 0.058,  0.000, -0.006 * sgn),  # Lower thigh right below mini-skirt
+            (0.06, 0.058, 0.058,  0.000, -0.012 * sgn),  # Upper thigh tucked cleanly inside lowered skirt
+            (0.14, 0.060, 0.060,  0.000, -0.011 * sgn),
+            (0.24, 0.059, 0.060,  0.000, -0.009 * sgn),
+            (0.34, 0.055, 0.057,  0.000, -0.006 * sgn),  # Lower thigh right below mini-skirt
             (0.42, 0.049, 0.051, -0.002, -0.003 * sgn),  # Above knee
             (0.49, 0.046, 0.048, -0.004, -0.001 * sgn),  # Knee cap
             (0.56, 0.045, 0.047,  0.002,  0.000),        # Below knee
             (0.65, 0.050, 0.055,  0.012,  0.002 * sgn),  # Sculpted feminine calf peak
             (0.74, 0.046, 0.050,  0.010,  0.001 * sgn),
             (0.84, 0.036, 0.039,  0.005,  0.000),        # Lower calf taper
-            (0.93, 0.030, 0.033,  0.001,  0.000),        # Slender ankle
-            (1.00, 0.031, 0.035, -0.002,  0.000),        # Ankle joint
+            (0.92, 0.030, 0.032,  0.001,  0.000),        # Slender ankle above joint
+            (0.98, 0.030, 0.032, -0.001,  0.000),        # Ankle joint top
         ]
         n_seg = 28
         rings = []
@@ -231,18 +231,19 @@ def build_sculpted_stocking_legs_and_heels(arm, root_parent, stock_mat, heel_mat
                 center = knee_h.lerp(ank_h, u)
             center = center + Vector((x_off, y_off, 0.0))
 
-            # Smooth anatomical Mixamo weights across knee & ankle
+            # Smooth anatomical Mixamo weights across knee & wide 5-ring ankle blend (ZERO ankle crease!)
             if t < 0.42:
                 w = {b_up: 1.0}
             elif t <= 0.56:
                 k = (t - 0.42) / 0.14
                 k = k * k * (3.0 - 2.0 * k)
                 w = {b_up: 1.0 - k, b_lo: k}
-            elif t < 0.92:
+            elif t < 0.84:
                 w = {b_lo: 1.0}
             else:
-                k = (t - 0.92) / 0.08
-                w = {b_lo: 1.0 - k, b_ft: k}
+                k = (t - 0.84) / 0.16
+                k = k * k * (3.0 - 2.0 * k)
+                w = {b_lo: 1.0 - k * 0.75, b_ft: k * 0.75}
 
             ring = []
             for j in range(n_seg):
@@ -256,37 +257,42 @@ def build_sculpted_stocking_legs_and_heels(arm, root_parent, stock_mat, heel_mat
                 leg_weights.append(w)
             rings.append((t, ring))
 
-        # --- 1b. SMOOTH CONVEX ARCHED INSTEP & FOREFOOT (MONOTONIC FORWARD CURVE — ZERO ANKLE CREASE!) ---
-        # Ground plane of her rest feet is z = -1.077
+        # --- 1b. EXACT MONOTONIC ANATOMICAL INSTEP & HEEL PROFILE (ZERO CONCAVE DIP OR BUMP!) ---
+        # Ground plane of her rest feet is z = -1.077; ank_h.z is ~ -0.975 (0.102m above ground)
         ground_z = -1.077
         heel_x = ank_h.x
-        heel_y = ank_h.y + 0.016
+        heel_y = ank_h.y + 0.022
         toe_x = toe_h.x
         toe_y = toe_h.y - 0.048
-        # Start strictly forward/downward from ank_h and taper cleanly INSIDE the patent toe box!
-        # (u_from_ankle, z_above_ground, rx_half_width, r_front_back, pitch_deg)
-        foot_curve = [
-            (0.10, 0.088, 0.030, 0.031, 18.0),  # Smooth ankle-to-instep transition
-            (0.24, 0.070, 0.030, 0.026, 38.0),  # Convex upper instep arch
-            (0.40, 0.050, 0.030, 0.021, 58.0),  # Mid instep curving smoothly into vamp
-            (0.56, 0.031, 0.029, 0.016, 74.0),  # Entering patent leather vamp
-            (0.72, 0.018, 0.023, 0.010, 86.0),  # Tucked strictly inside pointed toe box!
+        # Each ring is defined explicitly by its EXACT dorsal top point (dy_top, z_top) and
+        # plantar/heel bottom point (dy_bot, z_bot) relative to ank_h.y and ground_z, guaranteeing
+        # a strictly monotonic smooth anatomical slope from shin -> ankle -> instep -> toe!
+        # (dy_top, z_top, dy_bot, z_bot, rx_half_width, x_frac)
+        foot_rings_spec = [
+            (-0.048, 0.094, +0.026, 0.082, 0.031, 0.10),  # Smooth ankle-to-heel arch
+            (-0.070, 0.076, -0.020, 0.056, 0.031, 0.26),  # Smooth upper instep (strictly monotonic!)
+            (-0.092, 0.056, -0.056, 0.034, 0.030, 0.44),  # Smooth mid-instep entering shoe vamp
+            (-0.112, 0.035, -0.088, 0.015, 0.027, 0.62),  # Lower instep inside patent vamp
+            (-0.128, 0.018, -0.112, 0.008, 0.019, 0.74),  # Forefoot tucked strictly inside black patent toe box!
         ]
-        for fi, (fu, z_abv, rx, r_fb, pitch_deg) in enumerate(foot_curve):
-            cy = ank_h.y + (toe_y - ank_h.y) * fu
-            cx = ank_h.x + (toe_x - ank_h.x) * fu
-            cz = ground_z + z_abv
-            pr = math.radians(pitch_deg)
-            cp, sp = math.cos(pr), math.sin(pr)
-            w_ft = {b_ft: 1.0} if fu < 0.60 else {b_ft: 0.70, b_to: 0.30}
+        for fi, (dy_top, z_top, dy_bot, z_bot, rx, xf) in enumerate(foot_rings_spec):
+            cx = ank_h.x + (toe_x - ank_h.x) * xf
+            p_top = Vector((cx, ank_h.y + dy_top, ground_z + z_top))
+            p_bot = Vector((cx, ank_h.y + dy_bot, ground_z + z_bot))
+            p_mid = (p_top + p_bot) * 0.5
+            half_v = (p_top - p_bot) * 0.5
+            if fi == 0:
+                w_ft = {b_lo: 0.15, b_ft: 0.85}
+            elif fi < 4:
+                w_ft = {b_ft: 1.0}
+            else:
+                w_ft = {b_ft: 0.75, b_to: 0.25}
             ring = []
             for j in range(n_seg):
                 ang = (j / n_seg) * 2.0 * math.pi
-                local_f = math.cos(ang) * r_fb
-                px = cx + math.sin(ang) * rx
-                py = cy - local_f * cp
-                pz = cz + local_f * sp
-                v = bm_leg.verts.new((px, py, pz))
+                # ang=0 -> p_top (front/dorsal), ang=pi -> p_bot (back/heel/sole), ang=±pi/2 -> ±X side
+                pos = p_mid + half_v * math.cos(ang) + Vector((math.sin(ang) * rx, 0.0, 0.0))
+                v = bm_leg.verts.new(pos)
                 ring.append(v)
                 leg_weights.append(w_ft)
             rings.append((1.0 + (fi + 1) * 0.02, ring))
@@ -311,17 +317,17 @@ def build_sculpted_stocking_legs_and_heels(arm, root_parent, stock_mat, heel_mat
                 for lp, uv_val in zip(f.loops, uvs):
                     lp[uv_leg].uv = uv_val
 
-        # --- 2. SLEEK GLOSSY BLACK POINTED-TOE STILETTO HIGH HEELS (TIGHTLY ENCLOSING TOE BOX!) ---
-        # Slices along foot from heel counter (+Y) to pointed tip (-Y):
+        # --- 2. SLEEK GLOSSY BLACK CLASSIC POINTED-TOE STILETTO PUMPS (SMOOTH LOW-CUT COLLAR, ZERO SHARK-FIN!) ---
+        # Slices along foot from rounded heel counter (+Y) to pointed tip (-Y):
         # (frac, half_width, bottom_z, top_z)
         pump_slices = [
-            (0.00, 0.029, ground_z + 0.070, ground_z + 0.126),  # Heel counter back hugging Achilles
-            (0.14, 0.035, ground_z + 0.062, ground_z + 0.106),  # Ankle cup
-            (0.32, 0.035, ground_z + 0.044, ground_z + 0.064),  # Sleek low-cut d'Orsay side scoop
-            (0.50, 0.037, ground_z + 0.016, ground_z + 0.048),  # Vamp throat cleanly enclosing instep
-            (0.68, 0.037, ground_z + 0.003, ground_z + 0.042),  # Full patent leather ball of foot
-            (0.86, 0.026, ground_z + 0.002, ground_z + 0.031),  # Tapered pointed toe box
-            (1.00, 0.007, ground_z + 0.004, ground_z + 0.015),  # Sleek pointed tip
+            (0.00, 0.028, ground_z + 0.068, ground_z + 0.094),  # Smooth rounded heel counter (NO sharp shark-fin!)
+            (0.14, 0.034, ground_z + 0.060, ground_z + 0.088),  # Snug heel cup hugging ankle
+            (0.32, 0.034, ground_z + 0.042, ground_z + 0.062),  # Classic low-cut d'Orsay side curve
+            (0.50, 0.036, ground_z + 0.016, ground_z + 0.052),  # Smooth vamp throat over instep
+            (0.68, 0.036, ground_z + 0.003, ground_z + 0.044),  # Full glossy ball of foot
+            (0.86, 0.025, ground_z + 0.002, ground_z + 0.030),  # Tapered pointed toe box
+            (1.00, 0.006, ground_z + 0.004, ground_z + 0.014),  # Sleek pointed tip
         ]
         n_p = 18
         p_rings = []
@@ -365,7 +371,7 @@ def build_sculpted_stocking_legs_and_heels(arm, root_parent, stock_mat, heel_mat
         st_y = heel_y - 0.014
         st_x = heel_x
         st_rings = []
-        for s_frac, sr in [(0.0, 0.015), (0.35, 0.0095), (0.75, 0.0072), (1.0, 0.0068)]:
+        for s_frac, sr in [(0.0, 0.0115), (0.35, 0.0072), (0.75, 0.0052), (1.0, 0.0048)]:
             sz = st_top_z + (st_bot_z - st_top_z) * s_frac
             sy = st_y + s_frac * 0.004
             ring = []
@@ -399,6 +405,17 @@ def build_sculpted_stocking_legs_and_heels(arm, root_parent, stock_mat, heel_mat
         for bn, wv in wdict.items():
             if wv > 1e-4:
                 heel_obj.vertex_groups[bn].add([vi], wv, "REPLACE")
+
+    # Apply Subdivision Surface (level 1) on legs & stiletto pumps for butter-smooth organic ankle/heel curves!
+    for obj_s in (leg_obj, heel_obj):
+        bpy.context.view_layer.objects.active = obj_s
+        obj_s.select_set(True)
+        sub = obj_s.modifiers.new("SmoothOrganic", "SUBSURF")
+        sub.levels = 1
+        sub.render_levels = 1
+        bpy.ops.object.modifier_move_to_index(modifier=sub.name, index=0)
+        bpy.ops.object.modifier_apply(modifier=sub.name)
+        obj_s.select_set(False)
 
     return leg_obj, heel_obj
 
@@ -436,8 +453,8 @@ def build_ol_white_shirt_and_skirt(arm, body_obj, root_parent, shirt_mat, skirt_
         wp = mw @ v.co
         # Check if vertex is on arms (extend sleeve deeply into cuff so zero gap at wrist!)
         is_arm = (abs(wp.x) > 0.115) and (wp.z > b_lhand.z + 0.008) and (wp.z < 0.332)
-        # Keep torso tucked deeply inside waist belt (z >= 0.042) up to collar (z <= 0.335)
-        is_torso = (abs(wp.x) <= 0.160) and (0.042 <= wp.z <= 0.335)
+        # Keep torso extending cleanly down to true waist & tucked inside lowered skirt (z >= -0.025)
+        is_torso = (abs(wp.x) <= 0.160) and (-0.025 <= wp.z <= 0.335)
         # Clean tailored V-neck collar cutout on front chest (-Y side)
         if is_torso and wp.y < 0.015 and wp.z > 0.220:
             v_width = 0.048 * ((wp.z - 0.220) / 0.115)
@@ -456,9 +473,9 @@ def build_ol_white_shirt_and_skirt(arm, body_obj, root_parent, shirt_mat, skirt_
     bm.normal_update()
     for v in bm.verts:
         wp = mw @ v.co
-        if wp.z < 0.118 and abs(wp.x) <= 0.155:
-            # Taper strictly inward at waist so white shirt tucks RAZOR-CLEANLY inside the black belt!
-            t_w = max(0.0, min(1.0, (wp.z - 0.082) / 0.036))
+        if wp.z < 0.052 and abs(wp.x) <= 0.155:
+            # Taper strictly inward at true waist so white shirt tucks cleanly inside the lowered skirt belt!
+            t_w = max(0.0, min(1.0, (wp.z - 0.012) / 0.040))
             push = -0.004 + 0.012 * t_w
         else:
             push = 0.0095 if abs(wp.x) > 0.12 else 0.0080
@@ -474,6 +491,11 @@ def build_ol_white_shirt_and_skirt(arm, body_obj, root_parent, shirt_mat, skirt_
     sm.iterations = 10
     bpy.ops.object.modifier_move_to_index(modifier=sm.name, index=0)
     bpy.ops.object.modifier_apply(modifier=sm.name)
+    dec_sh = shirt_obj.modifiers.new("DecimateShirt", "DECIMATE")
+    dec_sh.ratio = 0.55
+    dec_sh.delimit = {"UV", "SEAM"}
+    bpy.ops.object.modifier_move_to_index(modifier=dec_sh.name, index=0)
+    bpy.ops.object.modifier_apply(modifier=dec_sh.name)
     shirt_obj.select_set(False)
 
     # --- 1b. CRISP 3D COLLAR LAPELS, BUTTON PLACKET, PEARL BUTTONS & CUFFS ---
@@ -620,14 +642,18 @@ def build_ol_white_shirt_and_skirt(arm, body_obj, root_parent, shirt_mat, skirt_
     cur_w = max(mx_x - mn_x, 1e-4)
     cur_d = max(mx_y - mn_y, 1e-4)
 
-    # Target tailored waist-hugging fit: height 0.435m (z in [-0.325, +0.110]), width 0.372m, depth 0.288m
-    sx = 0.372 / cur_w
-    sy = 0.288 / cur_d
-    sz = 0.435 / cur_h
+    # Target natural true-waist fit (snug tailored waist z=+0.038, gently flared hem z=-0.352 for catwalk thigh clearance!)
+    sx = 0.374 / cur_w
+    sy_waist = 0.286 / cur_d
+    sy_hem   = 0.328 / cur_d
+    sz = 0.390 / cur_h
     for v in skirt_obj.data.vertices:
+        z_new = -0.352 + (v.co.z - mn_z) * sz
+        t_flare = max(0.0, min(1.0, (0.01 - z_new) / 0.36))
+        sy_here = sy_waist + (sy_hem - sy_waist) * (t_flare ** 0.8)
         v.co.x = (v.co.x - cx) * sx
-        v.co.y = (v.co.y - cy) * sy - 0.012
-        v.co.z = -0.325 + (v.co.z - mn_z) * sz
+        v.co.y = (v.co.y - cy) * sy_here - 0.010 - 0.008 * t_flare
+        v.co.z = z_new
     skirt_obj.data.update()
 
     # Smooth shade & rename main fabric material to OL_BlackSkirt so fitting-room color changer works!
@@ -665,12 +691,15 @@ def build_ol_white_shirt_and_skirt(arm, body_obj, root_parent, shirt_mat, skirt_
         px_v = v.co.x
         if sz_v >= 0.025:
             w = {b_hip: 0.65, b_sp: 0.35}
-        elif sz_v >= -0.05:
+        elif sz_v >= -0.02:
             w = {b_hip: 1.0}
         else:
-            t_hem = min(1.0, (-0.05 - sz_v) / 0.27)
-            leg_blend = 0.18 + 0.72 * (t_hem ** 0.85)
-            side_l = max(0.0, min(1.0, (px_v / 0.165 + 0.18) / 0.36))
+            # Continuous C1 smoothstep from 0.0 at z=-0.01 -> 0.92 at hem so striding thigh stays cleanly inside skirt!
+            t_hem = max(0.0, min(1.0, (-0.01 - sz_v) / 0.34))
+            t_hem = t_hem * t_hem * (3.0 - 2.0 * t_hem)
+            leg_blend = 0.92 * t_hem
+            u_x = max(0.0, min(1.0, (px_v + 0.075) / 0.15))
+            side_l = u_x * u_x * (3.0 - 2.0 * u_x)
             side_r = 1.0 - side_l
             w = {b_hip: 1.0 - leg_blend, b_lup: leg_blend * side_l, b_rup: leg_blend * side_r}
         for bn, wv in w.items():
@@ -839,6 +868,10 @@ def retarget_mixamo_walk(
     arm_ref_frame: int | None = None,
     posture_world_tweaks: dict[str, Euler] | None = None,
     arm_swing_damp: float = 1.0,
+    leg_swing_damp: float = 1.0,
+    frame_end: int = 25,
+    natural_female_arms: bool = False,
+    src_rest_pitch_deg: float = 0.0,
 ):
     ARM_BONES = {
         "LeftShoulder", "RightShoulder",
@@ -850,7 +883,7 @@ def retarget_mixamo_walk(
     tweak_mats = {k: e.to_matrix() for k, e in posture_world_tweaks.items()}
 
     with bpy.data.libraries.load(str(src_blend_path), link=False) as (df, dt):
-        dt.objects = [n for n in df.objects if n in ("Sketchfab_model", "RootNode", "Object_2", "Object_4") or n.endswith(".fbx")]
+        dt.objects = [n for n in df.objects if n in ("Sketchfab_model", "RootNode", "Object_2", "Object_4", "Object_7", "Girl Dancer Skeleton") or n.endswith(".fbx")]
     loaded = [o for o in dt.objects if o is not None]
     for o in loaded:
         bpy.context.scene.collection.objects.link(o)
@@ -863,10 +896,14 @@ def retarget_mixamo_walk(
 
     src_by_canon = {}
     src_rest_w = {}
+    pitch_fix = Euler((math.radians(src_rest_pitch_deg), 0.0, 0.0), "XYZ").to_matrix() if abs(src_rest_pitch_deg) > 1e-3 else None
     for b in src_arm.data.bones:
         cb = canon_bone(b.name)
         src_by_canon[cb] = b.name
-        src_rest_w[cb] = (src_world_rot @ b.matrix_local.to_3x3().normalized())
+        rw = (src_world_rot @ b.matrix_local.to_3x3().normalized())
+        if pitch_fix is not None:
+            rw = pitch_fix @ rw
+        src_rest_w[cb] = rw
 
     if arm_ref_frame is not None:
         bpy.context.scene.frame_set(arm_ref_frame)
@@ -906,9 +943,11 @@ def retarget_mixamo_walk(
     bpy.context.view_layer.update()
     src_hips_z0 = (src_arm.matrix_world @ src_hips.head).z
 
-    for f in range(1, 26):
+    n_frames = max(2, frame_end)
+    for f in range(1, n_frames + 1):
         bpy.context.scene.frame_set(f)
         bpy.context.view_layer.update()
+        phase = 2.0 * math.pi * ((f - 1) / float(n_frames - 1))
         dz = ((src_arm.matrix_world @ src_hips.head).z - src_hips_z0) * 0.45
         tgt_hips.location = base_hips_loc + up_in_hips * dz
         tgt_hips.keyframe_insert(data_path="location", frame=f)
@@ -918,15 +957,35 @@ def retarget_mixamo_walk(
             if cb == "_rootJoint" or cb not in src_by_canon:
                 continue
             tgt_pb = tgt_arm.pose.bones[bn]
-            src_pb = src_arm.pose.bones[src_by_canon[cb]]
-            src_pose_w = (src_world_rot @ src_pb.matrix.to_3x3().normalized())
-            delta_w = src_pose_w @ src_rest_w[cb].inverted()
-            if arm_swing_damp < 0.99 and cb in ("LeftArm", "RightArm", "LeftForeArm", "RightForeArm"):
-                q = delta_w.to_quaternion()
-                q_id = q.copy(); q_id.identity()
-                delta_w = q_id.slerp(q, arm_swing_damp).to_matrix()
-            if cb in tweak_mats:
-                delta_w = tweak_mats[cb] @ delta_w
+            if natural_female_arms and cb in ARM_BONES:
+                # Graceful relaxed hanging arm swing synced to the feminine catwalk stride!
+                swing = math.sin(phase)
+                if cb == "LeftArm":
+                    delta_w = Euler((math.radians(14.0 * swing), math.radians(+22.5), 0.0), "XYZ").to_matrix()
+                elif cb == "RightArm":
+                    delta_w = Euler((math.radians(-14.0 * swing), math.radians(-22.5), 0.0), "XYZ").to_matrix()
+                elif cb == "LeftForeArm":
+                    bend = -10.0 - 7.0 * max(0.0, swing)
+                    delta_w = Euler((math.radians(bend), math.radians(+6.0), 0.0), "XYZ").to_matrix()
+                elif cb == "RightForeArm":
+                    bend = -10.0 - 7.0 * max(0.0, -swing)
+                    delta_w = Euler((math.radians(bend), math.radians(-6.0), 0.0), "XYZ").to_matrix()
+                else:
+                    delta_w = Matrix.Identity(3)
+            else:
+                src_pb = src_arm.pose.bones[src_by_canon[cb]]
+                src_pose_w = (src_world_rot @ src_pb.matrix.to_3x3().normalized())
+                delta_w = src_pose_w @ src_rest_w[cb].inverted()
+                if arm_swing_damp < 0.99 and cb in ("LeftArm", "RightArm", "LeftForeArm", "RightForeArm"):
+                    q = delta_w.to_quaternion()
+                    q_id = q.copy(); q_id.identity()
+                    delta_w = q_id.slerp(q, arm_swing_damp).to_matrix()
+                if leg_swing_damp < 0.99 and cb in ("LeftUpLeg", "RightUpLeg", "LeftLeg", "RightLeg", "LeftFoot", "RightFoot"):
+                    ql = delta_w.to_quaternion()
+                    ql_id = ql.copy(); ql_id.identity()
+                    delta_w = ql_id.slerp(ql, leg_swing_damp).to_matrix()
+                if cb in tweak_mats:
+                    delta_w = tweak_mats[cb] @ delta_w
 
             desired_tgt_pose_w = delta_w @ tgt_rest_w[bn]
             desired_arm_rot = tgt_world_rot_inv @ desired_tgt_pose_w
@@ -1002,13 +1061,6 @@ def build_japanese_ol_female():
     body_obj = bpy.context.view_layer.objects.active
     body_obj.name = "OL_BaseBody"
 
-    # Clean UV-preserving decimate BEFORE sculpting shirt so face stays porcelain-smooth
-    mod = body_obj.modifiers.new("DecimateBody", "DECIMATE")
-    mod.ratio = 0.36
-    mod.delimit = {"UV", "SEAM"}
-    bpy.ops.object.modifier_move_to_index(modifier=mod.name, index=0)
-    bpy.ops.object.modifier_apply(modifier=mod.name)
-
     # Materials for the Japanese OL outfit (rich deep black skirt vs crisp bright white shirt!)
     shirt_mat  = make_white_shirt_mat()
     button_mat = make_pbr_mat("OL_PearlButtons", (0.97, 0.96, 0.93), roughness=0.22, metallic=0.05, specular=0.65)
@@ -1019,10 +1071,21 @@ def build_japanese_ol_female():
     heel_mat   = make_pbr_mat("OL_PatentHeels",  (0.015, 0.015, 0.018), roughness=0.12, metallic=0.06, specular=0.90)
     sole_mat   = make_pbr_mat("OL_HeelSole",     (0.38, 0.04, 0.05), roughness=0.30, metallic=0.02, specular=0.50)
 
-    # 1. Build tailored white dress shirt + collar + cuffs + buttons + black pencil mini-skirt + belt
+    # 1. Build tailored white dress shirt BEFORE decimating body_obj so blouse has ZERO pinholes!
     shirt_obj, detail_obj, skirt_obj = build_ol_white_shirt_and_skirt(
         arm, body_obj, root_parent, shirt_mat, skirt_mat, belt_mat, buckle_mat, button_mat
     )
+
+    # Clean UV-preserving decimate on base body/face AFTER duplicating pristine shirt geometry
+    bpy.ops.object.select_all(action="DESELECT")
+    body_obj.select_set(True)
+    bpy.context.view_layer.objects.active = body_obj
+    mod = body_obj.modifiers.new("DecimateBody", "DECIMATE")
+    mod.ratio = 0.36
+    mod.delimit = {"UV", "SEAM"}
+    bpy.ops.object.modifier_move_to_index(modifier=mod.name, index=0)
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+    body_obj.select_set(False)
 
     # 2. Cleanly strip covered torso/arm skin & ALL original trousers/flip-flops from body_obj!
     #    Keep ONLY: head/neck/hair (z > 0.285), front V-neck collarbone skin (y < 0.02 & z in [0.20, 0.31]),
@@ -1072,18 +1135,18 @@ def build_japanese_ol_female():
 
     # 4. Bake LIVELY 120-frame breathing/weight-shift/head-glance Idle + graceful narrow-stance Walk!
     # Poised straight feminine standing stance (parallel slender legs, arms relaxed gracefully by waist!)
-    # Graceful straight-legged feminine standing posture (ZERO knock-knees, ZERO duck-splay!)
+    # Graceful natural feminine standing posture: relaxed arms down by sides, close straight legs, level heels!
     female_idle_tuck = {
-        "LeftUpLeg":    Euler((0.0, math.radians(+2.6), 0.0), "XYZ"),
-        "RightUpLeg":   Euler((0.0, math.radians(-2.6), 0.0), "XYZ"),
-        "LeftLeg":      Euler((0.0, math.radians(+1.4), 0.0), "XYZ"),
-        "RightLeg":     Euler((0.0, math.radians(-1.4), 0.0), "XYZ"),
-        "LeftFoot":     Euler((0.0, math.radians(-3.5), 0.0), "XYZ"),
-        "RightFoot":    Euler((0.0, math.radians(+3.5), 0.0), "XYZ"),
-        "LeftArm":      Euler((0.0, math.radians(+13.5), 0.0), "XYZ"),
-        "RightArm":     Euler((0.0, math.radians(-13.5), 0.0), "XYZ"),
-        "LeftForeArm":  Euler((math.radians(-8.0), math.radians(+7.0), 0.0), "XYZ"),
-        "RightForeArm": Euler((math.radians(-8.0), math.radians(-7.0), 0.0), "XYZ"),
+        "LeftUpLeg":    Euler((0.0, math.radians(+4.6), 0.0), "XYZ"),
+        "RightUpLeg":   Euler((0.0, math.radians(-4.6), 0.0), "XYZ"),
+        "LeftLeg":      Euler((0.0, math.radians(+0.8), 0.0), "XYZ"),
+        "RightLeg":     Euler((0.0, math.radians(-0.8), 0.0), "XYZ"),
+        "LeftFoot":     Euler((0.0, math.radians(-4.6), 0.0), "XYZ"),
+        "RightFoot":    Euler((0.0, math.radians(+4.6), 0.0), "XYZ"),
+        "LeftArm":      Euler((0.0, math.radians(+23.0), 0.0), "XYZ"),
+        "RightArm":     Euler((0.0, math.radians(-23.0), 0.0), "XYZ"),
+        "LeftForeArm":  Euler((math.radians(-11.0), math.radians(+6.0), 0.0), "XYZ"),
+        "RightForeArm": Euler((math.radians(-11.0), math.radians(-6.0), 0.0), "XYZ"),
     }
     idle_act = bake_lively_breathing_idle(
         arm,
@@ -1094,23 +1157,22 @@ def build_japanese_ol_female():
     )
     idle_act.use_fake_user = True
 
+    # TRUE FEMININE CATWALK WALK (from female_walk_ref.blend — scaled to natural OL stiletto stride, zero duck waddle!)
     female_walk_tuck = {
-        "LeftUpLeg":    Euler((0.0, math.radians(+9.5), 0.0), "XYZ"),
-        "RightUpLeg":   Euler((0.0, math.radians(-9.5), 0.0), "XYZ"),
-        "LeftFoot":     Euler((0.0, math.radians(-7.5), 0.0), "XYZ"),
-        "RightFoot":    Euler((0.0, math.radians(+7.5), 0.0), "XYZ"),
-        "LeftArm":      Euler((0.0, math.radians(+13.0), 0.0), "XYZ"),
-        "RightArm":     Euler((0.0, math.radians(-13.0), 0.0), "XYZ"),
-        "LeftForeArm":  Euler((math.radians(-10.0), math.radians(+10.0), 0.0), "XYZ"),
-        "RightForeArm": Euler((math.radians(-10.0), math.radians(-10.0), 0.0), "XYZ"),
+        "LeftUpLeg":    Euler((0.0, math.radians(+3.5), 0.0), "XYZ"),
+        "RightUpLeg":   Euler((0.0, math.radians(-3.5), 0.0), "XYZ"),
     }
     walk_act = retarget_mixamo_walk(
         arm,
-        CHAR_DIR / "male_walk_ref.blend",
+        CHAR_DIR / "female_walk_ref.blend",
         base_hips_loc=base_hips_loc,
-        arm_ref_frame=1,
+        arm_ref_frame=None,
         posture_world_tweaks=female_walk_tuck,
-        arm_swing_damp=0.75,
+        arm_swing_damp=1.0,
+        leg_swing_damp=0.62,
+        frame_end=46,
+        natural_female_arms=True,
+        src_rest_pitch_deg=90.0,
     )
     walk_act.use_fake_user = True
 

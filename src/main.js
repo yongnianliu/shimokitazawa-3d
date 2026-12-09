@@ -19,7 +19,7 @@ import { buildCityScene } from './cityBuilder.js';
 import { fetchLiveOSM } from './osmLoader.js';
 import { createHDRPipeline, createPlanarReflector } from './postFx.js';
 import { WEATHER_PRESETS, createWeatherFX, sampleTOD } from './todWeather.js';
-import { createProtagonist } from './playerCharacter.js?v=17';
+import { createProtagonist } from './playerCharacter.js?v=20';
 import { KONBINI_ITEMS, createKonbiniStore } from './konbiniStore.js?v=13';
 import { createClothingStore } from './clothingStore.js?v=16';
 
